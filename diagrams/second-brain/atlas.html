@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>JARVIS · 第二大脑架构图册</title>
+  <style>ATLAS_CSS</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><strong>JARVIS</strong><span>第二大脑架构图册 · v2.3</span></div>
+    <nav aria-label="主要架构图">
+      <button type="button" data-view="architecture" aria-pressed="true">系统总览</button>
+      <button type="button" data-view="agent-map" aria-pressed="false">Agent 分工</button>
+      <button type="button" data-view="multiagent-collaboration" aria-pressed="false">多 Agent 协作</button>
+      VIEW_SELECTOR
+    </nav>
+  </header>
+  <div class="tools">
+    <p>目标设计 · 详细能力与实施状态见分图</p>
+    <div class="zoom" role="group" aria-label="画布缩放">
+      <button type="button" id="zoom-out" aria-label="缩小画布">−</button>
+      <output id="zoom-level" aria-live="polite">100%</output>
+      <button type="button" id="zoom-in" aria-label="放大画布">＋</button>
+      <button type="button" id="fit">适应窗口</button>
+    </div>
+    <div class="exports">
+      <a id="png" href="architecture.png" download>下载 PNG</a>
+      <a id="svg" href="architecture.svg" download>下载 SVG</a>
+      <button type="button" id="print">打印</button>
+    </div>
+  </div>
+  <main class="viewport" id="viewport"><div class="canvas" id="canvas">DIAGRAM_SHEETS</div></main>
+  <aside><details><summary>方案范围、实现状态与资料依据</summary>ARCHITECTURE_NOTES</details></aside>
+  <script>ATLAS_JS</script>
+</body>
+</html>

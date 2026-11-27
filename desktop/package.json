@@ -1,0 +1,8 @@
+{
+  "name": "jws-personal-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "以本机 DeepSeek Harness 为内核的个人桌面工作台",
+  "main": "main.cjs",
+  "scripts": { "test": "node --test test/*.test.mjs", "start": "powershell -NoProfile -File ../Start-Workbench.ps1" }
+}

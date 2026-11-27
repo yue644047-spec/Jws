@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Jarvis · 私人工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+  <script src="/crypto.js" defer></script>
+  <script src="/mobile.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳到工作区</a>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Jarvis 工作台"><span class="brand-mark" aria-hidden="true">J</span><span>JARVIS<small>私人工作台</small></span></a>
+      <div class="nav-label">工作空间</div>
+      <nav aria-label="主导航">
+        <button class="nav-item active" data-view="tasks"><span aria-hidden="true">◫</span>要推进的事<b id="nav-task-count">0</b></button>
+        <button class="nav-item" data-view="market"><span aria-hidden="true">◈</span>币圈 Agent</button>
+        <button class="nav-item" data-view="mobile"><span aria-hidden="true">↗</span>手机提醒</button>
+        <button class="nav-item" data-view="work"><span aria-hidden="true">⋔</span>协作<b id="nav-work-count">0</b></button>
+        <button class="nav-item" data-view="memory"><span aria-hidden="true">◉</span>人和项目</button>
+        <button class="nav-item" data-view="activity"><span aria-hidden="true">≡</span>过程记录</button>
+      </nav>
+      <div class="sidebar-note"><span class="small-label">工作方式</span><p>记住承诺，准备下一步。<br>事情办完，再划掉。</p></div>
+      <div class="sidebar-bottom"><span class="local-indicator" aria-hidden="true"></span><span id="service-state">正在连接本机</span><small id="quiet-label">数据保存在你的电脑</small></div>
+    </aside>
+    <main id="workspace" class="workspace">
+      <header class="topbar"><div><span class="eyebrow">YOUR DAY, IN CONTEXT</span><p id="date-label">今日</p></div><div class="topbar-right"><span id="space-label" class="space-label">本机空间</span><button id="refresh" class="button subtle">刷新</button></div></header>
+      <section class="brief" aria-labelledby="brief-title">
+        <div class="brief-heading"><span class="assistant-glyph" aria-hidden="true">✳</span><span class="eyebrow">贾维斯的今日简报</span></div>
+        <h1 id="brief-title">把需要推进的事，放在眼前。</h1>
+        <p id="brief-body">我会从收集到的信息中记下承诺、待办和期限，关联已有记录，准备下一步。</p>
+        <div id="metrics" class="metrics" aria-label="今日概况"></div>
+      </section>
+      <form id="capture-form" class="command-bar">
+        <label class="sr-only" for="command">交给贾维斯跟进的事</label>
+        <input id="command" maxlength="10000" autocomplete="off" placeholder="交给我跟进，例如：我答应王工今天18点前发北辰项目资料">
+        <button class="button primary" type="submit" id="capture-submit">交给我跟进</button>
+      </form>
+      <p id="command-error" class="inline-error" role="alert"></p>
+      <section id="tasks-view" class="view task-workspace">
+        <div class="task-column">
+          <div class="list-heading"><div><span class="eyebrow">KEEP THINGS MOVING</span><h2>要推进的事</h2></div><span id="list-count" class="muted"></span></div>
+          <div class="list-controls"><div class="tabs" role="tablist" aria-label="任务状态"><button data-filter="active" class="tab active" role="tab" aria-selected="true">进行中</button><button data-filter="review" class="tab" role="tab" aria-selected="false">待确认</button><button data-filter="done" class="tab" role="tab" aria-selected="false">已结束</button></div><input id="search" type="search" aria-label="搜索任务、人或项目" placeholder="搜索人或项目"></div>
+          <div id="task-list" class="task-list" aria-live="polite"><div class="empty-state">正在读取任务…</div></div>
+        </div>
+        <aside id="task-detail" class="task-detail" aria-label="任务详情"><div class="empty-detail"><span class="detail-symbol" aria-hidden="true">◎</span><h3>每件事，都有来处。</h3><p>选择一件事，查看来源、相关记录、已准备的草稿和后续安排。</p></div></aside>
+      </section>
+      <section id="memory-view" class="view hidden" aria-labelledby="memory-heading"><div class="section-heading"><span class="eyebrow">CONTEXT THAT STAYS</span><h2 id="memory-heading">人和项目</h2><p>从实际任务与来源中建立关联，重启后仍能接着处理。</p></div><div id="memory-content"></div></section>
+      <section id="market-view" class="view market-view hidden" aria-labelledby="market-heading">
+        <header class="market-head">
+          <div><span class="eyebrow">GLOBAL EVENTS & DAILY FORECAST</span><h2 id="market-heading">币圈 Agent</h2><p class="muted">BTC · ZEC · ETH，国际事件持续跟踪，多周期技术与消息动态融合，预测未来1天并到期复盘。</p></div>
+          <span id="crypto-updated" class="muted"></span>
+        </header>
+        <div class="crypto-controls"><button id="crypto-check" class="button primary">立即检查</button><button id="crypto-pause" class="button">暂停自动检查</button><label><input type="checkbox" id="crypto-model">DeepSeek 走向预测</label><label><input type="checkbox" id="crypto-notify">主动预警</label></div>
+        <div id="crypto-status" class="crypto-status" role="status">正在读取币圈 Agent…</div>
+        <div id="crypto-stages" class="crypto-stages" aria-label="本轮协作进度"></div>
+        <div id="crypto-outlooks" class="crypto-outlooks"></div>
+        <div class="crypto-columns"><section class="market-section"><h3>国际事件持续跟踪</h3><p class="muted">独立扫描，不等待模型预测结束。初报是风险筛查，保留消息时间、首次发现与后续演变。</p><div id="crypto-intelligence"></div></section><section class="market-section"><h3>官方日程与事前提醒</h3><p class="muted">BLS发布日程与FOMC会议日期；提前24小时观察，精确日程另在1小时内提醒。日程尚不包含全球全部选举与突发事件。</p><div id="crypto-calendar"></div></section></div>
+        <div class="crypto-columns"><section class="market-section"><h3>每日复盘与反馈校正</h3><div id="crypto-learning"></div></section><section class="market-section"><h3>每日正式预测样本</h3><p class="muted">按北京时间每天每币第一份有效预测冻结；日内更新保留，但不重复计入成绩。</p><div id="crypto-daily"></div></section></div>
+        <div class="crypto-columns"><section class="market-section"><div class="crypto-section-head"><h3>宏观与流动性</h3><span class="muted">日度观测，周末和假日可能延后</span></div><div id="crypto-macro"></div></section><section class="market-section"><h3>重要变化预警</h3><p class="muted">预警提交到已启用的电脑与手机通道，共用静默与额度。手机送达情况见「手机提醒」。</p><div id="crypto-alerts"></div></section></div>
+        <section class="market-section"><div class="crypto-section-head"><h3>事件与证据</h3><div class="crypto-filters"><select id="crypto-coin" aria-label="筛选币种"><option value="">全部币种</option><option>BTC</option><option>ZEC</option><option>ETH</option></select><input type="search" id="crypto-search" placeholder="搜索战争、选举、制裁、利率…" aria-label="搜索事件与证据"></div></div><p class="muted">官方发布、国际媒体与币种公告分别标注；来源发布时间不等于本系统发现时间，RSS可能延迟。仅向 DeepSeek API 发送本模块公开行情与资讯摘要。</p><div id="crypto-news"></div></section>
+        <div class="crypto-columns"><section class="market-section"><h3>历史判断</h3><p class="muted">每次有新证据或质量变化时保存快照，可回查当时资料。</p><div id="crypto-history"></div></section><section class="market-section"><h3>预测复盘</h3><p id="crypto-review-summary" class="muted"></p><div id="crypto-reviews"></div></section></div>
+        <details class="market-section"><summary>数据源健康与方法</summary><p class="muted">未来1天以±1%区分涨跌与震荡。1小时、4小时和日线分别计算趋势、EMA、MACD、RSI、ATR与前20根关键价位，另取公开资金费率和持仓量，未接入爆仓逐笔数据。动态权重按实际引用消息的时效、来源、冲击、模型判断的价格消化程度与技术状态计算；历史表现只提供有限先验校正。国际初报采用关键词风险筛查，不等于独立事实核验或必然涨跌。每天每币冻结首份有效预测，24小时后核对真实结果；仅已完成样本反馈下一轮。历史7/30天单列，主观把握与权重均非概率。</p><div id="crypto-sources"></div></details>
+        <details class="market-section"><summary>即时行情与原有到价规则</summary><p id="market-updated" class="muted"></p>
+        <div id="market-status" class="market-status"></div>
+        <div id="market-grid" class="market-grid"></div>
+        <div id="market-rules" class="market-section"></div>
+        <div id="market-events" class="market-section"></div>
+        </details>
+      </section>
+      <section id="mobile-view" class="view hidden" aria-labelledby="mobile-heading">
+        <header class="market-head"><div><span class="eyebrow">STAY CONNECTED</span><h2 id="mobile-heading">手机提醒</h2><p class="muted">配对一次，之后自动接收币圈预警和临近事项。每条提醒都能核对手机回执。</p></div><span id="mobile-summary" class="muted" role="status">正在读取连接…</span></header>
+        <div class="phone-columns">
+          <section class="phone-panel" aria-labelledby="phone-setup-heading"><h3 id="phone-setup-heading">连接你的手机</h3><form id="phone-settings-form"><label class="phone-toggle"><input id="phone-enabled" type="checkbox">启用手机提醒</label><label class="phone-field" for="phone-endpoint">手机访问地址<input id="phone-endpoint" type="url" placeholder="https://你的公网域名" maxlength="300" autocomplete="off" required></label><p class="muted">离开家也要接收时，填写映射到本机 7788 端口的公网 HTTPS 地址。</p><div class="detail-actions"><button class="button" type="submit">保存设置</button><button id="phone-create-pair" class="button primary" type="button">生成配对文件</button></div></form><p id="phone-policy" class="muted"></p><div id="phone-pairing" class="phone-pairing hidden"><strong>在手机 Jws 中导入配对文件</strong><p id="phone-pair-expiry" class="muted"></p><button id="phone-download-pair" class="button" type="button">下载配对文件</button><details><summary>改用手动配对</summary><p class="muted">在手机填写上面的访问地址和以下一次性配对码。</p><code id="phone-pair-code"></code></details></div><p id="phone-pair-result" class="muted" role="status"></p></section>
+          <section class="phone-panel" aria-labelledby="phone-devices-heading"><h3 id="phone-devices-heading">已配对设备</h3><div id="phone-devices"></div><a id="phone-apk-link" class="phone-apk-link hidden" target="_blank" rel="noopener noreferrer"></a><p class="muted phone-footnote">当前通过手机常驻连接接收。请在 OPPO 后台管理中允许 Jws 持续运行；电脑和公网入口也需保持在线。</p></section>
+        </div>
+        <section class="market-section"><div class="crypto-section-head"><h3>最近提醒与回执</h3><span class="muted">系统已发布表示通知栏已确认；已打开表示点击了通知</span></div><div id="phone-receipts" aria-live="polite"></div></section>
+      </section>
+      <section id="work-view" class="view work-workspace hidden" aria-labelledby="work-heading">
+        <div class="task-column">
+          <div class="list-heading"><div><span class="eyebrow">WHO IS DOING WHAT</span><h2 id="work-heading">协作</h2></div><span id="work-count" class="muted"></span></div>
+          <form id="work-form" class="command-bar work-command">
+            <label class="sr-only" for="work-command">交给协作角色的事</label>
+            <input id="work-command" maxlength="2000" autocomplete="off" placeholder="交给角色接手，例如：我答应王工明天下午三点前发北辰项目的报价资料">
+            <button class="button primary" type="submit" id="work-submit">分派</button>
+          </form>
+          <p id="work-error" class="inline-error" role="alert"></p>
+          <div id="work-source-row" class="work-source-row hidden">
+            <label class="sr-only" for="work-source">从收集箱选一条来源交给协作</label>
+            <select id="work-source"><option value="">从收集箱选一条来源…</option></select>
+          </div>
+          <div id="work-list" class="task-list" aria-live="polite"><div class="empty-state">正在读取协作…</div></div>
+        </div>
+        <aside id="work-detail" class="task-detail" aria-label="协作详情"><div class="empty-detail"><span class="detail-symbol" aria-hidden="true">⌘</span><h3>谁接了手，交回了什么。</h3><p>选择一次协作，查看任务树、依据材料、产物和每一步的状态。</p></div></aside>
+      </section>
+      <section id="activity-view" class="view hidden" aria-labelledby="activity-heading"><div class="section-heading"><span class="eyebrow">A TRACEABLE THREAD</span><h2 id="activity-heading">过程记录</h2><p>从为什么记下，到准备了什么，再到是否办完。</p></div><div id="activity-content"></div></section>
+      <footer class="workspace-footer"><span id="source-status">手机与电脑的信息在这里汇合</span><span id="reminder-status">提醒遵守静默时段</span></footer>
+    </main>
+  </div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <dialog id="source-dialog"><div class="dialog-heading"><h2 id="source-title">来源记录</h2><button class="button subtle" id="close-source">关闭</button></div><div id="source-meta" class="muted"></div><pre id="source-body"></pre></dialog>
+</body>
+</html>

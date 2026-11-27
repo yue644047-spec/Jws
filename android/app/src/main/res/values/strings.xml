@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jws 安卓采集器</string>
+    <string name="notification_access_name">Jws 自动收集通知</string>
+    <string name="capture_channel">屏幕采集</string>
+    <string name="capture_notification">正在按间隔保存变化的屏幕画面</string>
+    <string name="stop_capture">停止采集</string>
+</resources>

@@ -1,0 +1,12 @@
+{
+  "name": "jws-workbench",
+  "private": true,
+  "type": "module",
+  "description": "个人工作台在 Jws 上的宿主：自有地址与口令，必要时自起 DSH 内核并转发数据请求",
+  "scripts": {
+    "start": "node start.mjs",
+    "separate": "node separate-kernel.mjs",
+    "sync": "node sync-dist.mjs",
+    "test": "node --test --test-force-exit test/host.test.mjs"
+  }
+}

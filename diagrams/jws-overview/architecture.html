@@ -1,0 +1,148 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JWS 个人总控架构</title><style>html,body{margin:0;background:#141918;color:#e5ebe7}svg{display:block;width:100%;height:auto}main{max-width:1760px;margin:auto}@media print{main{max-width:none}}</style></head><body><main><svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1490" viewBox="0 0 1760 1490" role="img" aria-labelledby="title desc"><title id="title">JWS 个人总控目标架构</title><desc id="desc">JWS 接收任务与需求文档，分为简单、复杂和重大任务；复杂任务由 Antigravity 拆解、DeepSeek 编码、Codex 验收，重大任务由 Antigravity 和 Codex 双验收。</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#8fa296" stroke-width="1.5"/></marker></defs><g font-family="Segoe UI, Microsoft YaHei, sans-serif">
+<rect width="1760" height="1490" fill="#141918"/>
+<text x="72" y="65" fill="#e5ebe7" font-size="38" font-weight="700" >JWS · 个人总控架构</text>
+<text x="74" y="98" fill="#9aa9a0" font-size="18" font-weight="400" >一处接单 · 按任务复杂度分流 · 以文档交接并验收</text>
+<rect x="1500" y="42" width="186" height="38" rx="19" fill="#263c31" stroke="#496d56"/>
+<text x="1593" y="67" fill="#b3dfc6" font-size="16" font-weight="700" text-anchor="middle">目标架构</text>
+<text x="74" y="155" fill="#b3dfc6" font-size="15" font-weight="700" letter-spacing="2">01</text>
+<text x="122" y="155" fill="#e5ebe7" font-size="20" font-weight="700" >输入与上下文</text>
+<text x="1686" y="155" fill="#8fa296" font-size="15" font-weight="400" text-anchor="end">同一入口接收你的需求</text>
+<rect x="74" y="177" width="474" height="88" rx="10" fill="#263c31" stroke="#496d56"/>
+<text x="94" y="213" fill="#b3dfc6" font-size="21" font-weight="700" >JWS 工作台</text>
+<text x="94" y="241" fill="#9aa9a0" font-size="15" font-weight="400" >文字交办 · 项目选择 · 执行跟踪</text>
+<rect x="642" y="177" width="474" height="88" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="662" y="213" fill="#e5ebe7" font-size="21" font-weight="700" >需求文档</text>
+<text x="662" y="241" fill="#9aa9a0" font-size="15" font-weight="400" >Markdown · TXT · Word · PDF</text>
+<rect x="1210" y="177" width="474" height="88" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1230" y="213" fill="#e5ebe7" font-size="21" font-weight="700" >手机与既有资料</text>
+<text x="1230" y="241" fill="#9aa9a0" font-size="15" font-weight="400" >采集记录 · 项目上下文 · 提醒</text>
+<text x="74" y="320" fill="#b3dfc6" font-size="15" font-weight="700" letter-spacing="2">02</text>
+<text x="122" y="320" fill="#e5ebe7" font-size="20" font-weight="700" >JWS 统筹与任务分级</text>
+<text x="1686" y="320" fill="#8fa296" font-size="15" font-weight="400" text-anchor="end">判定后选择下方对应路径</text>
+<rect x="74" y="342" width="1610" height="84" rx="12" fill="#263c31" stroke="#496d56"/>
+<text x="96" y="378" fill="#b3dfc6" font-size="21" font-weight="700" >接收并理解</text>
+<text x="96" y="404" fill="#9aa9a0" font-size="15" font-weight="400" >目标 · 约束 · 验收条件</text>
+<path d="M455 383 L510 383" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<text x="535" y="378" fill="#b3dfc6" font-size="21" font-weight="700" >拆解与分级</text>
+<text x="535" y="404" fill="#9aa9a0" font-size="15" font-weight="400" >简单 / 复杂 / 重大</text>
+<path d="M895 383 L950 383" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<text x="975" y="378" fill="#b3dfc6" font-size="21" font-weight="700" >选择执行链路</text>
+<text x="975" y="404" fill="#9aa9a0" font-size="15" font-weight="400" >状态、权限与结果可追踪</text>
+<text x="1655" y="393" fill="#b3dfc6" font-size="27" font-weight="700" text-anchor="end">↓</text>
+<text x="74" y="467" fill="#b3dfc6" font-size="15" font-weight="700" letter-spacing="2">03</text>
+<text x="122" y="467" fill="#e5ebe7" font-size="20" font-weight="700" >按任务走不同链路</text>
+<text x="1686" y="467" fill="#8fa296" font-size="15" font-weight="400" text-anchor="end">遇到问题 → 文档反馈 → 原会话返工</text>
+<rect x="64" y="489" width="1632" height="140" rx="14" fill="#181f1c" stroke="#2b3631"/>
+<text x="87" y="533" fill="#b3dfc6" font-size="22" font-weight="700" >简单任务</text>
+<text x="87" y="561" fill="#9aa9a0" font-size="15" font-weight="400" >例如定提醒</text>
+<rect x="310" y="517" width="230" height="84" rx="10" fill="#263c31" stroke="#496d56"/>
+<text x="330" y="553" fill="#b3dfc6" font-size="21" font-weight="700" >DeepSeek</text>
+<text x="330" y="581" fill="#9aa9a0" font-size="15" font-weight="400" >理解并直接处理</text>
+<rect x="584" y="517" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="604" y="553" fill="#e5ebe7" font-size="21" font-weight="700" >JWS 工具</text>
+<text x="604" y="581" fill="#9aa9a0" font-size="15" font-weight="400" >提醒 · 日程 · 查询</text>
+<rect x="858" y="517" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="878" y="553" fill="#e5ebe7" font-size="21" font-weight="700" >执行结果</text>
+<text x="878" y="581" fill="#9aa9a0" font-size="15" font-weight="400" >实际状态与回执</text>
+<rect x="1132" y="517" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1152" y="553" fill="#e5ebe7" font-size="21" font-weight="700" >任务记录</text>
+<text x="1152" y="581" fill="#9aa9a0" font-size="15" font-weight="400" >回到工作台</text>
+<rect x="1406" y="517" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1426" y="553" fill="#e5ebe7" font-size="21" font-weight="700" >通知你</text>
+<text x="1426" y="581" fill="#9aa9a0" font-size="15" font-weight="400" >桌面 / 手机</text>
+<path d="M548 559 L574 559" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M822 559 L848 559" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1096 559 L1122 559" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1370 559 L1396 559" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<rect x="64" y="649" width="1632" height="140" rx="14" fill="#181f1c" stroke="#2b3631"/>
+<text x="87" y="693" fill="#b3dfc6" font-size="22" font-weight="700" >复杂任务</text>
+<text x="87" y="721" fill="#9aa9a0" font-size="15" font-weight="400" >项目开发</text>
+<rect x="310" y="677" width="230" height="84" rx="10" fill="#263c31" stroke="#496d56"/>
+<text x="330" y="713" fill="#b3dfc6" font-size="21" font-weight="700" >Antigravity</text>
+<text x="330" y="741" fill="#9aa9a0" font-size="15" font-weight="400" >拆解需求 · 派工</text>
+<rect x="584" y="677" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="604" y="713" fill="#e5ebe7" font-size="21" font-weight="700" >DeepSeek</text>
+<text x="604" y="741" fill="#9aa9a0" font-size="15" font-weight="400" >工作台中编程</text>
+<rect x="858" y="677" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="878" y="713" fill="#e5ebe7" font-size="21" font-weight="700" >Codex</text>
+<text x="878" y="741" fill="#9aa9a0" font-size="15" font-weight="400" >独立审查与测试</text>
+<rect x="1132" y="677" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1152" y="713" fill="#e5ebe7" font-size="21" font-weight="700" >验收闸门</text>
+<text x="1152" y="741" fill="#9aa9a0" font-size="15" font-weight="400" >通过 / 退回修复</text>
+<rect x="1406" y="677" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1426" y="713" fill="#e5ebe7" font-size="21" font-weight="700" >GitHub</text>
+<text x="1426" y="741" fill="#9aa9a0" font-size="15" font-weight="400" >提交并推送</text>
+<path d="M548 719 L574 719" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M822 719 L848 719" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1096 719 L1122 719" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1370 719 L1396 719" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M973 769 C973 787 697 787 697 769" fill="none" stroke="#e5c08a" stroke-width="1.5" stroke-dasharray="5 6" marker-end="url(#arrow)"/>
+<rect x="732" y="770" width="206" height="23" rx="4" fill="#181f1c" stroke="none"/>
+<text x="835" y="785" fill="#e5c08a" font-size="13" font-weight="400" text-anchor="middle">不通过：反馈文档返工</text>
+<rect x="64" y="809" width="1632" height="140" rx="14" fill="#181f1c" stroke="#2b3631"/>
+<text x="87" y="853" fill="#e5c08a" font-size="22" font-weight="700" >重大任务</text>
+<text x="87" y="881" fill="#9aa9a0" font-size="15" font-weight="400" >更高影响 / 风险</text>
+<rect x="310" y="837" width="230" height="84" rx="10" fill="#263c31" stroke="#496d56"/>
+<text x="330" y="873" fill="#b3dfc6" font-size="21" font-weight="700" >Antigravity</text>
+<text x="330" y="901" fill="#9aa9a0" font-size="15" font-weight="400" >拆解需求 · 派工</text>
+<rect x="584" y="837" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="604" y="873" fill="#e5ebe7" font-size="21" font-weight="700" >DeepSeek</text>
+<text x="604" y="901" fill="#9aa9a0" font-size="15" font-weight="400" >工作台中编程</text>
+<rect x="858" y="837" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="878" y="873" fill="#e5ebe7" font-size="21" font-weight="700" >双重验收</text>
+<text x="878" y="901" fill="#9aa9a0" font-size="15" font-weight="400" >Codex + Antigravity</text>
+<rect x="1132" y="837" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1152" y="873" fill="#e5ebe7" font-size="21" font-weight="700" >共同闸门</text>
+<text x="1152" y="901" fill="#9aa9a0" font-size="15" font-weight="400" >两份报告均通过</text>
+<rect x="1406" y="837" width="230" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1426" y="873" fill="#e5ebe7" font-size="21" font-weight="700" >GitHub</text>
+<text x="1426" y="901" fill="#9aa9a0" font-size="15" font-weight="400" >提交并推送</text>
+<path d="M548 879 L574 879" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M822 879 L848 879" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1096 879 L1122 879" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1370 879 L1396 879" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M973 929 C973 947 697 947 697 929" fill="none" stroke="#e5c08a" stroke-width="1.5" stroke-dasharray="5 6" marker-end="url(#arrow)"/>
+<rect x="714" y="930" width="242" height="23" rx="4" fill="#181f1c" stroke="none"/>
+<text x="835" y="945" fill="#e5c08a" font-size="13" font-weight="400" text-anchor="middle">任一不通过：反馈文档返工</text>
+<text x="74" y="996" fill="#b3dfc6" font-size="15" font-weight="700" letter-spacing="2">04</text>
+<text x="122" y="996" fill="#e5ebe7" font-size="20" font-weight="700" >模型之间通过文档交接</text>
+<text x="1686" y="996" fill="#8fa296" font-size="15" font-weight="400" text-anchor="end">原始需求和每轮结果可回看</text>
+<rect x="74" y="1018" width="360" height="84" rx="10" fill="#263c31" stroke="#496d56"/>
+<text x="94" y="1054" fill="#b3dfc6" font-size="21" font-weight="700" >需求文档</text>
+<text x="94" y="1082" fill="#9aa9a0" font-size="15" font-weight="400" >用户目标、约束与验收标准</text>
+<rect x="490" y="1018" width="360" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="510" y="1054" fill="#e5ebe7" font-size="21" font-weight="700" >派工文档</text>
+<text x="510" y="1082" fill="#9aa9a0" font-size="15" font-weight="400" >Antigravity 拆解任务</text>
+<rect x="906" y="1018" width="360" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="926" y="1054" fill="#e5ebe7" font-size="21" font-weight="700" >执行与反馈文档</text>
+<text x="926" y="1082" fill="#9aa9a0" font-size="15" font-weight="400" >DeepSeek 结果 · 返工意见</text>
+<rect x="1322" y="1018" width="360" height="84" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1342" y="1054" fill="#e5ebe7" font-size="21" font-weight="700" >验收报告</text>
+<text x="1342" y="1082" fill="#9aa9a0" font-size="15" font-weight="400" >Codex / Antigravity 独立结论</text>
+<path d="M436 1060 L480 1060" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M852 1060 L896 1060" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<path d="M1268 1060 L1312 1060" fill="none" stroke="#8fa296" stroke-width="2"  marker-end="url(#arrow)"/>
+<text x="74" y="1170" fill="#b3dfc6" font-size="15" font-weight="700" letter-spacing="2">05</text>
+<text x="122" y="1170" fill="#e5ebe7" font-size="20" font-weight="700" >JWS 现有工作区与共同底座</text>
+<text x="1686" y="1170" fill="#8fa296" font-size="15" font-weight="400" text-anchor="end">各链路复用项目与任务上下文</text>
+<rect x="74" y="1192" width="306" height="80" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="94" y="1228" fill="#e5ebe7" font-size="21" font-weight="700" >项目</text>
+<text x="94" y="1256" fill="#9aa9a0" font-size="15" font-weight="400" >目录 · 代码</text>
+<rect x="400" y="1192" width="306" height="80" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="420" y="1228" fill="#e5ebe7" font-size="21" font-weight="700" >资料</text>
+<text x="420" y="1256" fill="#9aa9a0" font-size="15" font-weight="400" >文档 · 记录</text>
+<rect x="726" y="1192" width="306" height="80" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="746" y="1228" fill="#e5ebe7" font-size="21" font-weight="700" >事项跟进</text>
+<text x="746" y="1256" fill="#9aa9a0" font-size="15" font-weight="400" >任务 · 日程</text>
+<rect x="1052" y="1192" width="306" height="80" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1072" y="1228" fill="#e5ebe7" font-size="21" font-weight="700" >币圈研究</text>
+<text x="1072" y="1256" fill="#9aa9a0" font-size="15" font-weight="400" >信息 · 预警</text>
+<rect x="1378" y="1192" width="306" height="80" rx="10" fill="#202825" stroke="#2b3631"/>
+<text x="1398" y="1228" fill="#e5ebe7" font-size="21" font-weight="700" >手机提醒</text>
+<text x="1398" y="1256" fill="#9aa9a0" font-size="15" font-weight="400" >消息 · 回执</text>
+<rect x="74" y="1300" width="1610" height="112" rx="12" fill="#1a2420" stroke="#40564a"/>
+<text x="96" y="1337" fill="#b3dfc6" font-size="18" font-weight="700" >共同约束</text>
+<text x="96" y="1366" fill="#e5ebe7" font-size="17" font-weight="400" >任务状态可追踪  ·  保留已有改动  ·  验收绑定同一代码快照  ·  只向已有上游推送</text>
+<text x="96" y="1392" fill="#e5c08a" font-size="15" font-weight="400" >图中为目标架构；自动分级、分角色执行与双验收仍需实现和真实环境验证。</text>
+<text x="74" y="1459" fill="#8fa296" font-size="13" font-weight="400" letter-spacing="1">JWS  /  ARCHITECTURE  /  本地图，可放大查看</text>
+</g></svg></main></body></html>

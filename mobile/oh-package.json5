@@ -1,0 +1,8 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "jws-collector",
+  "version": "0.1.0",
+  "description": "鸿蒙手机本机采集与主动上报",
+  "dependencies": {},
+  "devDependencies": {}
+}

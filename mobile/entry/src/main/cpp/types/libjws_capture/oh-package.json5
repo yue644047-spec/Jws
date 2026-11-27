@@ -1,0 +1,6 @@
+{
+  "name": "libjws_capture.so",
+  "version": "0.1.0",
+  "description": "Jws 本机屏幕采集",
+  "types": "./Index.d.ts"
+}

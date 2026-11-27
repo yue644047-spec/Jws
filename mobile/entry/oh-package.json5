@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "0.1.0",
+  "description": "Jws 手机采集器",
+  "main": "",
+  "author": "Jws",
+  "license": "",
+  "dependencies": {
+    "libjws_capture.so": "file:./src/main/cpp/types/libjws_capture"
+  }
+}
