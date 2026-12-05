@@ -1,0 +1,23 @@
+{
+  "name": "jws-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "scripts": {
+    "dev": "node workbench/start.mjs --dev",
+    "start": "node workbench/start.mjs",
+    "typecheck:frontend": "pnpm --dir workbench/frontend run typecheck",
+    "build:frontend": "node workbench/sync-dist.mjs",
+    "test:hub": "node --test hub/test/*.test.ts",
+    "test:workbench": "node --test --test-force-exit workbench/test/*.test.ts workbench/test/host.test.mjs",
+    "test:desktop": "node --test desktop/test/*.test.mjs",
+    "test": "node --test hub/test/*.test.ts && node --test --test-force-exit workbench/test/*.test.ts workbench/test/host.test.mjs && node --test desktop/test/*.test.mjs",
+    "verify": "pnpm run typecheck:frontend && pnpm run test:hub && pnpm run test:workbench && pnpm run test:desktop && pnpm run build:frontend"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "lightningcss": "1.33.0",
+    "tsx": "^4.23.13",
+    "typescript": "^6.0.3"
+  }
+}

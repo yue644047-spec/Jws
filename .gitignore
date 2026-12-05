@@ -6,6 +6,7 @@ hub/model-api.env
 hub/.env
 hub/data/
 data/
+_legacy_archive/
 node_modules/
 workbench/dist/
 workbench/runtime.json
