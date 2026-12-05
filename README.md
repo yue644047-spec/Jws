@@ -1,5 +1,7 @@
 # Jws
 
+已开始将个人 DSH 扩展拆为可单独运行的 [独立工具包](toolbox/README.md)：首批包含文本压缩、Word/Excel 取文、记忆召回文本、圆桌协作规划和工单流转，提供 CLI 与 MCP stdio 入口，零第三方依赖。完整模块清单和仍需脱离 DSH 的部分见 [工具拆分说明](docs/dsh-tools-extraction.md)。
+
 电脑端 **0.10.0**、安卓 **0.3.0** 新增手机提醒通道：一次加密配对，自动重连，离线保留提醒，并区分「待发送」「手机系统已发布」「已打开」。币圈预警与临近事项均可下发；电脑与手机共用原静默和提醒额度。电脑工作台「手机提醒」可配置已有公网 HTTPS 入口、生成配对文件、发送测试和核对回执。当前采用安卓常驻连接，未接入厂商推送或云账号；OPPO 真机送达与公网入口需在部署时验收。具体操作见 [安卓说明](android/README.md#接收电脑提醒030)。
 
 电脑端0.9.0新增**国际事件跟踪、独立提前预警与动态权重**：BBC国际/商业、德国之声、半岛电视台补充国际消息；快讯每5分钟独立扫描，不等待DeepSeek预测结束。BLS/FOMC官方日程分层事前提醒，事件保留发现时间及升级/缓和演变。BTC、ZEC、ETH分别结合1小时、4小时和日线结构、资金费率与持仓量，按消息时效、来源、冲击和消化判断动态融合；每日24小时预测与复盘继续保留。新闻自动中文归档，夜间静默和提醒额度保持原设置。范围与边界见[币圈Agent说明](docs/crypto-agent.md)。
@@ -8,19 +10,18 @@
 
 ## 个人工作台
 
-桌面端默认打开的就是个人工作台：项目空间、会话、知识库、全局问答。界面、入口、内核和数据都归 Jws 管，DeepSeek Harness 只剩引擎程序与模型调用。
+桌面端默认打开的就是个人工作台：项目空间、会话、知识库、全局问答。界面源码在 `workbench/frontend/`，服务端在 `workbench/server/`，入口是 `workbench/start.mjs`。
 
-工作台的内核由 Jws 自己启动，数据放在 `D:\app\Jws\data\kernel-home`，是一份从 DeepSeek Harness 复制出来的独立副本。两边的会话、记忆、待办各走各的，可以同时开着，谁也不写谁的文件。
-
-第一次使用前要先把数据分开：
+工作台不再依赖 `workbench/separate-kernel.mjs`（该脚本已删除），也不再调用 `dsh` 命令。当前启动方式：
 
 ```powershell
-node workbench/separate-kernel.mjs
+pnpm start          # 生产模式，启动 Hub + 工作台服务 + 前端
+pnpm dev            # 开发模式，带前端热更新
 ```
 
-它复制数据、复制配置，并把副本里写死的老路径改到新位置。可以重复跑，新增文件会同步过来，工作台独有的一概保留。需要单独一份的原因：DeepSeek Harness 的启动器不允许在桌面端之外启动 `desktop` 配置，而两个内核共用一份数据时，会话库、记忆库、待办板会互相抢写。
+工作台与 Hub 共用同一份知识大脑数据（`hub/data/brain/local-brain.json`）。同一进程内复用同一个知识大脑实例；若独立 Hub 已占用端口，工作台会带 token 请求 `/api/identity` 校验服务标识与 `dataDir`，一致则通过本机接口复用该 Hub，无法确认身份或数据目录不一致时停止共享写入并记录原因。本地数据文件损坏时保留原文件并报错，不会以空状态覆盖。
 
-托盘菜单可以打开 Jws 自己的面板（交办、收集箱、币圈研究、手机提醒）。内核没起来时，主窗口会显示这个面板，标题写「个人工作台未连接」，原因记在 `artifacts/desktop/desktop.log`。
+托盘菜单可以打开 Jws 自己的面板（交办、收集箱、币圈研究、手机提醒）。服务没起来时，主窗口会显示这个面板，标题写「个人工作台未连接」，原因记在 `artifacts/desktop/desktop.log`。
 
 启动参数、数据位置、安全边界与验证方法见 [workbench/README.md](workbench/README.md)。
 
@@ -30,18 +31,24 @@ node workbench/separate-kernel.mjs
 
 桌面工作台的「项目」页可以选择 `D:\app` 下的项目，点击「Codex 总控」发起任务。Codex 整理需求并派发给 DeepSeek Harness 工作台；DeepSeek 返回后，Codex 独立检查代码和测试，必要时向同一会话发送返工要求。Jws 的交办详情显示工作台会话、执行过程和验收结果。DeepSeek 返回本身不代表验收通过。
 
-运行前需要已安装并登录的 Codex CLI，以及本机的 `D:\app\luyou` 和 `D:\app\deepseek-harness`。先关闭原有 DeepSeek 工作台，在 PowerShell 中运行：
+运行前需要已安装并登录的 Codex CLI，以及本机的 `D:\app\luyou`。工作台服务由 `pnpm start` 启动，不再需要单独拉起 DeepSeek 工作台。
+
+从项目页提交需求后，Codex 规划、DeepSeek 开发、Antigravity 验收在同一线程内推进。需要提交和推送时，在交办表单中勾选对应选项；只推送本轮可归属且已审阅、内容未变化的文件，要求已有初始提交和当前分支的上游，任务前已有改动、任务期间新暂存内容或验收后内容变化都会停止交付。取消 Jws 的 Codex 总控不会自动停止已经派发的会话；请在工作台核对该会话。
+
+该入口当前使用 Codex CLI 规划、DeepSeek 开发、Antigravity 验收。桥接检查只表示进程存在，不验证模型登录或网络。该总控流程目前只支持即时任务；Jws 原有 DeepSeek 统筹和定时交办仍可使用。总控程序与 Git 验收约束见 [个人总控说明](../luyou/README.md)。
+
+开发验证（在 Jws 根目录执行）：
 
 ```powershell
-Set-Location D:\app\deepseek-harness
-pnpm dsh web --patch D:\app\luyou\workbench.patch.yml
+pnpm run test:hub
+pnpm run test:workbench      # 覆盖 workbench/test/*.test.ts 与 host.test.mjs
+pnpm run test:desktop
+pnpm run typecheck:frontend
+pnpm exec tsc -p workbench/tsconfig.json
+pnpm run build:frontend
 ```
 
-在 DeepSeek 工作台选择 DeepSeek 模型；Jws「Harness」页会显示桥接是否启动。重启 Jws 桌面工作台后，从项目页提交需求。需要提交和推送时，在交办表单中勾选对应选项；只推送验收过的暂存树，要求已有初始提交和当前分支的上游，工作区存在无法安全隔离的其他改动时会停止。取消 Jws 的 Codex 总控不会自动停止已经派发到 DeepSeek 工作台的会话；请在工作台核对该会话。
-
-此入口当前使用 Codex CLI；Antigravity 尚未接入 Jws 的自动总控入口。桥接检查只表示进程存在，不验证模型登录或网络。该总控流程目前只支持即时任务；Jws 原有 DeepSeek 统筹和定时交办仍可使用。总控程序与 Git 验收约束见 [个人总控说明](../luyou/README.md)。
-
-开发验证：`cd desktop; npm test`。在本机已有 DeepSeek Harness 构建产物时，可在 Jws 根目录运行 `node scripts/test-managed-workbench.mjs`；该联调用独立临时工作台和模拟模型，不访问真实模型或用户项目。
+`scripts/test-managed-workbench.mjs`、`scripts/check-workbench-kernel.mjs` 与 `workbench/separate-kernel.mjs` 已随旧内核一并删除，不再可用。
 
 电脑端 0.3.0 新增**事项跟进工作台**：从明确表达中提取责任人和时间，关联已采集资料，准备可编辑草稿，到时请求 Windows 提醒，完成后停止提醒并保留过程。含糊表达与模型建议进入待确认区。当前资料关联基于本机记录，草稿使用规则模板；完整能力和边界见 [事项跟进说明](docs/assistant-workflow.md)。
 

@@ -1,0 +1,1754 @@
+{
+  "schemaVersion": 1,
+  "asOfDate": "2026-12-01",
+  "timezone": "Asia/Shanghai",
+  "root": "D:/app",
+  "directoryCount": 62,
+  "physicalDirectoryCount": 59,
+  "linkedDirectoryCount": 3,
+  "categoryCounts": {
+    "Agent 平台与公共底座": 10,
+    "知识与企业文档": 12,
+    "行业与个人产品": 7,
+    "媒体与语音创作": 7,
+    "游戏与规则引擎": 4,
+    "研究与方案资料": 14,
+    "运行环境与素材": 8
+  },
+  "kindCounts": {
+    "代码工程": 24,
+    "公共组件": 8,
+    "上游副本": 2,
+    "历史归档": 2,
+    "知识资料": 4,
+    "方案设计": 5,
+    "集成部署": 4,
+    "研究实验": 5,
+    "配置空壳": 2,
+    "运行环境": 3,
+    "素材产物": 2,
+    "实验残留": 1
+  },
+  "basis": "当前目录、README/设计文档、构建清单、关键代码与只读 Git 元数据；成熟度为静态盘点，未统一启动项目或复跑其测试。",
+  "projects": [
+    {
+      "name": "Jws",
+      "kind": "代码工程",
+      "summary": "个人工作台与多项目总控，包含 Agent 协作、知识、事项、行情和手机提醒",
+      "stack": [
+        "TypeScript",
+        "React",
+        "Electron",
+        "Node.js"
+      ],
+      "stage": "已有自有前后端，多项目管理刚接入",
+      "nextStep": "用真实项目验证总控计划、上下文隔离和产物验收，完善项目台账",
+      "sources": [
+        "D:/app/Jws/README.md",
+        "D:/app/Jws/workbench/README.md",
+        "D:/app/Jws/workbench/server/project-manager.ts"
+      ],
+      "codeRoot": "D:/app/Jws",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/Jws",
+      "canonicalPath": "D:/app/Jws",
+      "isLink": false,
+      "git": {
+        "head": "0ec3332",
+        "lastCommitAt": "2026-11-27T23:14:49+08:00",
+        "lastCommitSubject": "chore: 同步本地代码与文档",
+        "branch": "master",
+        "origin": "https://github.com/yue644047-spec/Jws.git",
+        "modifiedTrackedFiles": 60
+      }
+    },
+    {
+      "name": "luyou",
+      "kind": "公共组件",
+      "summary": "外部总控向工作台提交任务、等待结果、独立审查及交付的桥接 CLI",
+      "stack": [
+        "Node.js",
+        "Git"
+      ],
+      "stage": "已有 CLI、任务状态和验收机制",
+      "nextStep": "对齐 Jws 当前独立服务与旧 DSH 桥接两种入口的说明和接入测试",
+      "sources": [
+        "D:/app/luyou/README.md",
+        "D:/app/luyou/src/cli.mjs"
+      ],
+      "codeRoot": "D:/app/luyou",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/luyou",
+      "canonicalPath": "D:/app/luyou",
+      "isLink": false,
+      "git": {
+        "head": "9a4ec4e",
+        "lastCommitAt": "2026-11-27T23:15:39+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/luyou.git",
+        "modifiedTrackedFiles": 1
+      }
+    },
+    {
+      "name": "deepseek-harness",
+      "kind": "上游副本",
+      "summary": "DeepSeek Harness 官方插件化 Agent 运行时源码",
+      "stack": [
+        "TypeScript",
+        "Cordis",
+        "pnpm"
+      ],
+      "stage": "上游开发预览版源码，本次跟踪文件无改动",
+      "nextStep": "作为上游依赖与兼容性基线单独管理版本",
+      "sources": [
+        "D:/app/deepseek-harness/README.zh.md",
+        "D:/app/deepseek-harness/package.json"
+      ],
+      "codeRoot": "D:/app/deepseek-harness",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/deepseek-harness",
+      "canonicalPath": "D:/app/deepseek-harness",
+      "isLink": false,
+      "git": {
+        "head": "841f76d3c5",
+        "lastCommitAt": "2026-11-28T19:40:37+08:00",
+        "lastCommitSubject": "Merge pull request #9462 from deepseek-harness/worktree-release-dsh-0.2.3-alpha.3",
+        "branch": "master",
+        "origin": "https://github.com/deepseek-ai/deepseek-harness.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "dsh-official-check",
+      "kind": "上游副本",
+      "summary": "与 DSH 主目录同源、同 HEAD 的校验副本",
+      "stack": [
+        "TypeScript",
+        "Cordis"
+      ],
+      "stage": "与 deepseek-harness 同为 841f76d3c5；校验用途按目录名和代码状态判断",
+      "nextStep": "明确校验职责和保留周期，避免作为第二套自研产品登记",
+      "sources": [
+        "D:/app/dsh-official-check/README.zh.md",
+        "D:/app/dsh-official-check/package.json"
+      ],
+      "codeRoot": "D:/app/dsh-official-check",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/dsh-official-check",
+      "canonicalPath": "D:/app/dsh-official-check",
+      "isLink": false,
+      "git": {
+        "head": "841f76d3c5",
+        "lastCommitAt": "2026-11-28T19:40:37+08:00",
+        "lastCommitSubject": "Merge pull request #9462 from deepseek-harness/worktree-release-dsh-0.2.3-alpha.3",
+        "branch": "",
+        "origin": "https://github.com/deepseek-ai/deepseek-harness.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "企业智能Harness",
+      "kind": "代码工程",
+      "summary": "可私有部署的模型网关、Agent 运行时、技能、沙箱、身份与审计中台",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "SQLite",
+        "httpx"
+      ],
+      "stage": "README 为 v0.3.0，已有引擎与测试；业务技能待补",
+      "nextStep": "同步仍写空壳的 AGENTS，选择一个业务技能完成真实闭环",
+      "sources": [
+        "D:/app/企业智能Harness/README.md",
+        "D:/app/企业智能Harness/AGENTS.md",
+        "D:/app/企业智能Harness/requirements.txt"
+      ],
+      "codeRoot": "D:/app/企业智能Harness",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/企业智能Harness",
+      "canonicalPath": "D:/app/企业智能Harness",
+      "isLink": false,
+      "git": {
+        "head": "68840dd",
+        "lastCommitAt": "2026-11-27T23:08:40+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/enterprise-harness.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "kit",
+      "kind": "公共组件",
+      "summary": "跨项目复用的模型网关、RAG、Agent、队列、设置、权限和数据处理库",
+      "stack": [
+        "Python",
+        "pypdf",
+        "openpyxl 可选"
+      ],
+      "stage": "已有模块源码和测试目录",
+      "nextStep": "明确已接入的调用方与稳定接口，减少业务项目内的重复实现",
+      "sources": [
+        "D:/app/kit/README.md",
+        "D:/app/kit/pyproject.toml"
+      ],
+      "codeRoot": "D:/app/kit",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/kit",
+      "canonicalPath": "D:/app/kit",
+      "isLink": false,
+      "git": {
+        "head": "a8cf9bf",
+        "lastCommitAt": "2026-11-27T23:15:29+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/kit.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "dsh-aws-bridge",
+      "kind": "公共组件",
+      "summary": "将 DSH 任务封装成异步 HTTP 队列，供炎黄盈动 AWS 的 ASLP 调用",
+      "stack": [
+        "Node.js",
+        "HTTP",
+        "DSH CLI"
+      ],
+      "stage": "已有提交、轮询和健康接口",
+      "nextStep": "验证目标 AWS 平台的提交、超时、失败取回及认证流程",
+      "sources": [
+        "D:/app/dsh-aws-bridge/README.md",
+        "D:/app/dsh-aws-bridge/server.mjs"
+      ],
+      "codeRoot": "D:/app/dsh-aws-bridge",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/dsh-aws-bridge",
+      "canonicalPath": "D:/app/dsh-aws-bridge",
+      "isLink": false,
+      "git": {
+        "head": "f495932",
+        "lastCommitAt": "2026-11-27T23:16:08+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/dsh-aws-bridge.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "aws-plugin-scaffold",
+      "kind": "公共组件",
+      "summary": "把外部会议纪要系统嵌入 AWS PaaS 表单和审批流程",
+      "stack": [
+        "Java",
+        "AWS PaaS",
+        "PowerShell 打包"
+      ],
+      "stage": "已有插件源码、打包脚本与应用包",
+      "nextStep": "指定目标平台版本，复验安装、表单嵌入和外部数据访问",
+      "sources": [
+        "D:/app/aws-plugin-scaffold/README.md",
+        "D:/app/aws-plugin-scaffold/manifest.xml"
+      ],
+      "codeRoot": "D:/app/aws-plugin-scaffold",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/aws-plugin-scaffold",
+      "canonicalPath": "D:/app/aws-plugin-scaffold",
+      "isLink": false,
+      "git": {
+        "head": "53a69ee",
+        "lastCommitAt": "2026-11-27T23:15:48+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/aws-plugin-scaffold.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "aws-model-browser",
+      "kind": "公共组件",
+      "summary": "只读浏览 AWS PaaS 数据表模型和字段定义的开发工具",
+      "stack": [
+        "Java",
+        "ASLP",
+        "AWS PaaS"
+      ],
+      "stage": "已有模型列表、详情服务和应用包",
+      "nextStep": "补项目 README，验证平台模型 API 兼容性与只读权限",
+      "sources": [
+        "D:/app/aws-model-browser/manifest.xml",
+        "D:/app/aws-model-browser/src/com/myco/apps/modelviewer/aslp/ModelListASLP.java"
+      ],
+      "codeRoot": "D:/app/aws-model-browser",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/aws-model-browser",
+      "canonicalPath": "D:/app/aws-model-browser",
+      "isLink": false,
+      "git": {
+        "head": "46f0f1b",
+        "lastCommitAt": "2026-11-27T23:15:58+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/aws-model-browser.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "workbench-parked-retired",
+      "kind": "历史归档",
+      "summary": "退役个人工作台的协调、知识和其他扩展源码与说明",
+      "stack": [
+        "旧工作台扩展",
+        "TypeScript 组件资料"
+      ],
+      "stage": "目录及总说明均标为退役保留",
+      "nextStep": "记录可复用模块与 Jws 的对应关系，保持历史快照身份",
+      "sources": [
+        "D:/app/workbench-parked-retired/packages/coordination/README.md"
+      ],
+      "codeRoot": "D:/app/workbench-parked-retired",
+      "category": "Agent 平台与公共底座",
+      "path": "D:/app/workbench-parked-retired",
+      "canonicalPath": "D:/app/workbench-parked-retired",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "Equipment-harness",
+      "kind": "代码工程",
+      "summary": "装备技术资料问答、数据治理、评价、标注与迭代闭环的完整产品树",
+      "stack": [
+        "Python",
+        "Web 前端",
+        "Rust 图库接入",
+        "离线部署"
+      ],
+      "stage": "有产品服务与部署包，AGENTS 记载后续自研图库和离线适配",
+      "nextStep": "明确当前权威交付树，按目标机和真实语料核对验收项",
+      "sources": [
+        "D:/app/Equipment-harness/README.md",
+        "D:/app/Equipment-harness/AGENTS.md",
+        "D:/app/Equipment-harness/platform/product/server.py"
+      ],
+      "codeRoot": "D:/app/Equipment-harness",
+      "category": "知识与企业文档",
+      "path": "D:/app/Equipment-harness",
+      "canonicalPath": "D:/app/Equipment-harness",
+      "isLink": false,
+      "git": {
+        "head": "b90d599",
+        "lastCommitAt": "2026-11-27T23:12:10+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/dify.git",
+        "modifiedTrackedFiles": 10
+      }
+    },
+    {
+      "name": "装备Harness",
+      "kind": "代码工程",
+      "summary": "从装备治理 v2.0 复制演进的通用装备智能底座",
+      "stack": [
+        "Python",
+        "Web 前端",
+        "知识检索与编排"
+      ],
+      "stage": "README 明确为 2.1.0-dev 基线副本，仍有完整产品源码",
+      "nextStep": "划清通用底座与具体交付线，登记与英文目录的差异",
+      "sources": [
+        "D:/app/装备Harness/README-装备Harness.md",
+        "D:/app/装备Harness/platform/product/server.py"
+      ],
+      "codeRoot": "D:/app/装备Harness",
+      "category": "知识与企业文档",
+      "path": "D:/app/装备Harness",
+      "canonicalPath": "D:/app/装备Harness",
+      "isLink": false,
+      "git": {
+        "head": "62685e5",
+        "lastCommitAt": "2026-11-27T23:14:37+08:00",
+        "lastCommitSubject": "chore: 同步本地代码与文档",
+        "branch": "master",
+        "origin": "https://github.com/yue644047-spec/zhuangbei-harness.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "dify",
+      "kind": "代码工程",
+      "summary": "装备数据治理平台的高保真静态交互原型",
+      "stack": [
+        "HTML",
+        "JavaScript",
+        "静态路由"
+      ],
+      "stage": "当前主要实现位于 prototype，platform 下仅见 data",
+      "nextStep": "同步原型与完整产品入口说明，区分演示动作和真实服务",
+      "sources": [
+        "D:/app/dify/prototype/README.md",
+        "D:/app/dify/prototype/package.json"
+      ],
+      "codeRoot": "D:/app/dify",
+      "category": "知识与企业文档",
+      "path": "D:/app/dify",
+      "canonicalPath": "D:/app/dify",
+      "isLink": false,
+      "git": {
+        "head": "819a6f4",
+        "lastCommitAt": "2026-11-27T23:16:11+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/zhuangbei-dify-platform.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "Graph",
+      "kind": "公共组件",
+      "summary": "自研 Rust 图数据库，提供 Cypher、HTTP、Bolt 与自然语言查询相关模块",
+      "stack": [
+        "Rust",
+        "Cypher",
+        "HTTP",
+        "WAL"
+      ],
+      "stage": "源码已有 DiskEngine、WAL 和 checkpoint；README 的 M1 纯内存说明滞后",
+      "nextStep": "先同步存储与接口现状，再核对持久化恢复及调用方的验收基线",
+      "sources": [
+        "D:/app/Graph/README.md",
+        "D:/app/Graph/crates/graph-storage/src/disk/engine.rs",
+        "D:/app/Graph/crates/graph-storage/src/disk/wal.rs"
+      ],
+      "codeRoot": "D:/app/Graph",
+      "category": "知识与企业文档",
+      "path": "D:/app/Graph",
+      "canonicalPath": "D:/app/Graph",
+      "isLink": false,
+      "git": {
+        "head": "4d46e4b",
+        "lastCommitAt": "2026-11-27T23:09:07+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "master",
+        "origin": "git@github.com:yue644047-spec/Graph.git",
+        "modifiedTrackedFiles": 1
+      }
+    },
+    {
+      "name": "GLLM",
+      "kind": "代码工程",
+      "summary": "学术文献知识图谱、Graph RAG 问答、论文管理与争议分析",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "Neo4j",
+        "pywebview"
+      ],
+      "stage": "文献知识库版有服务和桌面入口；README 区分公开版与私有认知组件",
+      "nextStep": "固定实际交付版本及依赖，复验论文导入到可追溯回答的闭环",
+      "sources": [
+        "D:/app/GLLM/README.md",
+        "D:/app/GLLM/requirements.txt",
+        "D:/app/GLLM/desktop/README.md"
+      ],
+      "codeRoot": "D:/app/GLLM",
+      "category": "知识与企业文档",
+      "path": "D:/app/GLLM",
+      "canonicalPath": "D:/app/GLLM",
+      "isLink": false,
+      "git": {
+        "head": "951a441",
+        "lastCommitAt": "2026-11-27T23:07:15+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/GLLM.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "knowledge-galaxy",
+      "kind": "知识资料",
+      "summary": "以 Markdown 星球、星系和关系构成的个人知识宇宙及治理脚本",
+      "stack": [
+        "Markdown",
+        "PowerShell",
+        "Python",
+        "图库导出"
+      ],
+      "stage": "已有知识内容、结构规则、导出和展示脚本",
+      "nextStep": "核对实际知识库与图存储的主从关系，推进去重、来源和生命周期治理",
+      "sources": [
+        "D:/app/knowledge-galaxy/README.md",
+        "D:/app/knowledge-galaxy/AGENTS.md"
+      ],
+      "codeRoot": "D:/app/knowledge-galaxy",
+      "category": "知识与企业文档",
+      "path": "D:/app/knowledge-galaxy",
+      "canonicalPath": "D:/app/knowledge-galaxy",
+      "isLink": false,
+      "git": {
+        "head": "550707a",
+        "lastCommitAt": "2026-11-27T23:09:30+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/knowledge-galaxy.git",
+        "modifiedTrackedFiles": 1
+      }
+    },
+    {
+      "name": "AI标书",
+      "kind": "代码工程",
+      "summary": "多 Agent 标书生成：解析、规划、撰写、评审、优化和 DOCX 导出",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "RAG",
+        "python-docx"
+      ],
+      "stage": "子工程已有全流程 Web 实现；README 明确默认 Mock",
+      "nextStep": "与 bidcompliance 统一维护归属，并分开记录真实模型和 Mock 的验收结果",
+      "sources": [
+        "D:/app/AI标书/bid-agent-platform/README.md",
+        "D:/app/AI标书/bid-agent-platform/pyproject.toml"
+      ],
+      "codeRoot": "D:/app/AI标书",
+      "category": "知识与企业文档",
+      "path": "D:/app/AI标书",
+      "canonicalPath": "D:/app/AI标书",
+      "isLink": false,
+      "git": {
+        "head": "f914b0f",
+        "lastCommitAt": "2026-11-27T23:09:02+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/AI-Biaoshu.git",
+        "modifiedTrackedFiles": 1
+      }
+    },
+    {
+      "name": "bidcompliance",
+      "kind": "代码工程",
+      "summary": "面向标书、合同与合规文档的条款引用、版本过滤、裁决与评测",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "引用与版本台账"
+      ],
+      "stage": "有后端和模块源码，README 将其定义为 AI标书的演进分支",
+      "nextStep": "核对来源、版本、裁决和人工复核是否形成完整业务闭环",
+      "sources": [
+        "D:/app/bidcompliance/README.md",
+        "D:/app/bidcompliance/src/README.md",
+        "D:/app/bidcompliance/src/server/main.py"
+      ],
+      "codeRoot": "D:/app/bidcompliance",
+      "category": "知识与企业文档",
+      "path": "D:/app/bidcompliance",
+      "canonicalPath": "D:/app/bidcompliance",
+      "isLink": false,
+      "git": {
+        "head": "44bb9cd",
+        "lastCommitAt": "2026-10-16T10:17:43+08:00",
+        "lastCommitSubject": "﻿feat: 公文格式引擎与标注评分链路，裁决层语义落地跟进",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/bidcompliance.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "AI2Write",
+      "kind": "公共组件",
+      "summary": "一个文种一个插件的公文规则、校验、版面与命令行骨架",
+      "stack": [
+        "C++20",
+        "CMake",
+        "插件体系"
+      ],
+      "stage": "已有文种插件和 CLI；README 说明 Word/PDF 导出未做",
+      "nextStep": "确定产品入口，补文档导出并核对格式结果",
+      "sources": [
+        "D:/app/AI2Write/README.md",
+        "D:/app/AI2Write/CMakeLists.txt"
+      ],
+      "codeRoot": "D:/app/AI2Write",
+      "category": "知识与企业文档",
+      "path": "D:/app/AI2Write",
+      "canonicalPath": "D:/app/AI2Write",
+      "isLink": false,
+      "git": {
+        "head": "756c167",
+        "lastCommitAt": "2026-11-27T23:14:26+08:00",
+        "lastCommitSubject": "chore: 同步本地代码与文档",
+        "branch": "master",
+        "origin": "https://github.com/yue644047-spec/AI2Write.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "baoxiao",
+      "kind": "方案设计",
+      "summary": "智能报销的多通道票据识别、规则复核和私有化技术方案",
+      "stack": [
+        "Markdown",
+        "Word 技术方案"
+      ],
+      "stage": "当前可见成果以 v2/v3 方案为主，未见业务代码入口",
+      "nextStep": "确定首期票种、规则与验收样本，再拆最小实施任务",
+      "sources": [
+        "D:/app/baoxiao/智能报销技术方案v3离线私有化版.md",
+        "D:/app/baoxiao/智能报销技术方案v2优化版.md"
+      ],
+      "codeRoot": "D:/app/baoxiao",
+      "category": "知识与企业文档",
+      "path": "D:/app/baoxiao",
+      "canonicalPath": "D:/app/baoxiao",
+      "isLink": false,
+      "git": {
+        "head": "5ae92da",
+        "lastCommitAt": "2026-10-05T22:10:29+08:00",
+        "lastCommitSubject": "chore: DSH 自动同步",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/baoxiao.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "work-online",
+      "kind": "代码工程",
+      "summary": "外协人员管理、工位、任务、现场客户端和 AI 办公平台",
+      "stack": [
+        "Java 17",
+        "Spring Boot",
+        "React",
+        "FastAPI",
+        "PostgreSQL",
+        "Redis"
+      ],
+      "stage": "已有主服务、双前端、AI 服务及现场客户端",
+      "nextStep": "在目标环境核对角色权限、离线补报、任务与报表闭环",
+      "sources": [
+        "D:/app/work-online/README.md",
+        "D:/app/work-online/DESIGN.md"
+      ],
+      "codeRoot": "D:/app/work-online",
+      "category": "知识与企业文档",
+      "path": "D:/app/work-online",
+      "canonicalPath": "D:/app/work-online",
+      "isLink": false,
+      "git": {
+        "head": "4062f45",
+        "lastCommitAt": "2026-11-27T23:07:56+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/work-online.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "zhjygl",
+      "kind": "集成部署",
+      "summary": "普元 EOS 业务系统的本地运行与外部 Java/Python/C 集成",
+      "stack": [
+        "EOS 7",
+        "Java",
+        "Tomcat",
+        "Python/C 桥接"
+      ],
+      "stage": "根 README 仍列缺项，ext 文档已有接入与调用实例；业务源码另在桌面 workspace",
+      "nextStep": "统一当前运行树、数据库和扩展组件部署说明",
+      "sources": [
+        "D:/app/zhjygl/README.md",
+        "D:/app/zhjygl/ext/README.md"
+      ],
+      "codeRoot": "D:/app/zhjygl",
+      "category": "知识与企业文档",
+      "path": "D:/app/zhjygl",
+      "canonicalPath": "D:/app/zhjygl",
+      "isLink": false,
+      "git": {
+        "head": "5761f04",
+        "lastCommitAt": "2026-11-27T23:16:51+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "Vestra",
+      "kind": "代码工程",
+      "summary": "Lolita 优先的三坑服饰 AI 3D 搭配、量体、资产与服装仿真平台",
+      "stack": [
+        "Next.js",
+        "React Three Fiber",
+        "FastAPI",
+        "GPU Worker"
+      ],
+      "stage": "有较大产品与算法实现；README 明确整衣静定和部分推荐接线仍未完成",
+      "nextStep": "聚焦整衣静定、接触质量与推荐主链的可核对验收",
+      "sources": [
+        "D:/app/Vestra/README.md",
+        "D:/app/Vestra/backend/pyproject.toml",
+        "D:/app/Vestra/frontend/package.json"
+      ],
+      "codeRoot": "D:/app/Vestra",
+      "category": "行业与个人产品",
+      "path": "D:/app/Vestra",
+      "canonicalPath": "D:/app/Vestra",
+      "isLink": false,
+      "git": {
+        "head": "a3dacdb",
+        "lastCommitAt": "2026-11-27T23:09:55+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/Vestra.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "pmx-workbench",
+      "kind": "代码工程",
+      "summary": "本地单人定量药理工作台，连接项目、资料、算法、分析和报告",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "SQLite",
+        "NumPy",
+        "SciPy"
+      ],
+      "stage": "当前为 v2，src/pmx 含多种计算模块；v1 独立归档",
+      "nextStep": "为现有计算模块建立基准和复现记录，补当前版本入口说明",
+      "sources": [
+        "D:/app/pmx-workbench/pyproject.toml",
+        "D:/app/pmx-workbench/notes/定量药理工作台-v2-功能点.md",
+        "D:/app/pmx-workbench/src/pmx/app.py"
+      ],
+      "codeRoot": "D:/app/pmx-workbench",
+      "category": "行业与个人产品",
+      "path": "D:/app/pmx-workbench",
+      "canonicalPath": "D:/app/pmx-workbench",
+      "isLink": false,
+      "git": {
+        "head": "628a533",
+        "lastCommitAt": "2026-11-27T23:19:14+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "resume",
+      "kind": "代码工程",
+      "summary": "本地求职工作台：项目素材、岗位、简历改写、出稿评分和投递跟踪",
+      "stack": [
+        "Python",
+        "本地 Web",
+        "DOCX 生成与评分"
+      ],
+      "stage": "已有多模块产品和项目库扫描器，工作区有未提交改动",
+      "nextStep": "核对项目素材证据、评分对应稿件与当前用户流程",
+      "sources": [
+        "D:/app/resume/README.md",
+        "D:/app/resume/app/server.py",
+        "D:/app/resume/library/build.py"
+      ],
+      "codeRoot": "D:/app/resume",
+      "category": "行业与个人产品",
+      "path": "D:/app/resume",
+      "canonicalPath": "D:/app/resume",
+      "isLink": false,
+      "git": {
+        "head": "eb2ce65",
+        "lastCommitAt": "2026-11-27T11:15:59+08:00",
+        "lastCommitSubject": "feat(产品工作台与简历): 四模块一体工作台、现代多模板A4导出、去AI腔实诚版简历与GitHub主页",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/resume.git",
+        "modifiedTrackedFiles": 46
+      }
+    },
+    {
+      "name": "Kairos",
+      "kind": "代码工程",
+      "summary": "知时 Android 日程应用，按到达时间倒推闹钟并辅助处理时间冲突",
+      "stack": [
+        "Kotlin",
+        "Jetpack Compose",
+        "Python 转写服务"
+      ],
+      "stage": "已有 Android 工程及服务端；非标准作息仍列为缺口",
+      "nextStep": "核对真机闹钟可靠性与日程冲突闭环，明确下一期作息范围",
+      "sources": [
+        "D:/app/Kairos/README.md",
+        "D:/app/Kairos/server/README.md"
+      ],
+      "codeRoot": "D:/app/Kairos",
+      "category": "行业与个人产品",
+      "path": "D:/app/Kairos",
+      "canonicalPath": "D:/app/Kairos",
+      "isLink": false,
+      "git": {
+        "head": "1fd4bc9",
+        "lastCommitAt": "2026-11-27T23:07:19+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/Kairos.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "learn",
+      "kind": "代码工程",
+      "summary": "学生、家长、教师三端的 K12 做题、知识追踪与错题学习系统",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "SQLAlchemy",
+        "Web 前端"
+      ],
+      "stage": "已有三端与学习模块；README 中拍照 OCR 仍为模拟",
+      "nextStep": "验证做题到作业批阅的真实链路，并落实 OCR 入口",
+      "sources": [
+        "D:/app/learn/README.md",
+        "D:/app/learn/backend/README.md",
+        "D:/app/learn/frontend/README.md"
+      ],
+      "codeRoot": "D:/app/learn",
+      "category": "行业与个人产品",
+      "path": "D:/app/learn",
+      "canonicalPath": "D:/app/learn",
+      "isLink": false,
+      "git": {
+        "head": "3c4d5fd",
+        "lastCommitAt": "2026-11-27T23:07:41+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/learn.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "idea",
+      "kind": "方案设计",
+      "summary": "日常对话采集、灵感保留、记忆树和主动召回的产品设计",
+      "stack": [
+        "设计文档",
+        "SQL 表结构草案"
+      ],
+      "stage": "README 明确处于阶段 0 抽取质量验证",
+      "nextStep": "用样本验证抽取与召回价值，明确与 Jws 记忆能力的产品分工",
+      "sources": [
+        "D:/app/idea/README.md",
+        "D:/app/idea/docs/01-design.md"
+      ],
+      "codeRoot": "D:/app/idea",
+      "category": "行业与个人产品",
+      "path": "D:/app/idea",
+      "canonicalPath": "D:/app/idea",
+      "isLink": false,
+      "git": {
+        "head": "25c8fa1",
+        "lastCommitAt": "2026-11-27T23:16:28+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/idea.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "sjz",
+      "kind": "代码工程",
+      "summary": "川野电竞/三角洲游戏服务的用户、服务人员、管理端与小程序",
+      "stack": [
+        "React",
+        "Express",
+        "Prisma",
+        "MySQL",
+        "微信小程序"
+      ],
+      "stage": "已有前后端及支付接入材料；旧架构文档写 Supabase，现 Prisma 为 MySQL",
+      "nextStep": "同步数据库架构，核对支付、订单、结算和角色权限闭环",
+      "sources": [
+        "D:/app/sjz/.trae/documents/PRD.md",
+        "D:/app/sjz/prisma/schema.prisma",
+        "D:/app/sjz/package.json"
+      ],
+      "codeRoot": "D:/app/sjz",
+      "category": "行业与个人产品",
+      "path": "D:/app/sjz",
+      "canonicalPath": "D:/app/sjz",
+      "isLink": false,
+      "git": {
+        "head": "245cef9",
+        "lastCommitAt": "2026-10-05T22:10:09+08:00",
+        "lastCommitSubject": "chore: DSH 自动同步",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/sjz.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "comfyui",
+      "kind": "代码工程",
+      "summary": "ComfyUI 上游引擎及自有脚本到视频导演台、分镜和资产工作流",
+      "stack": [
+        "Python",
+        "PyTorch",
+        "ComfyUI",
+        "本地 Web"
+      ],
+      "stage": "上游环境与自有 web 导演台并存，存在定制改动",
+      "nextStep": "分离上游升级基线与自有业务模块，验证一条完整导演台流程",
+      "sources": [
+        "D:/app/comfyui/pyproject.toml",
+        "D:/app/comfyui/web/app.py",
+        "D:/app/comfyui/docs/项目文档/开发计划.md"
+      ],
+      "codeRoot": "D:/app/comfyui",
+      "category": "媒体与语音创作",
+      "path": "D:/app/comfyui",
+      "canonicalPath": "D:/app/comfyui",
+      "isLink": false,
+      "git": {
+        "head": "b32a7a1",
+        "lastCommitAt": "2026-11-27T23:15:08+08:00",
+        "lastCommitSubject": "chore: 同步本地 ComfyUI 定制改动",
+        "branch": "master",
+        "origin": "https://github.com/comfyanonymous/ComfyUI.git",
+        "modifiedTrackedFiles": 3
+      }
+    },
+    {
+      "name": "cut",
+      "kind": "代码工程",
+      "summary": "Delta Cut Studio，面向三角洲陪玩店录屏的自动剪辑和宣传短视频工作台",
+      "stack": [
+        "Next.js",
+        "FastAPI",
+        "FFmpeg",
+        "ASR",
+        "ComfyUI 可选"
+      ],
+      "stage": "已有前后端、部署脚本；根与前后端均未见 Git 元数据",
+      "nextStep": "建立版本基线，用真实素材核对高光选择、复核和成片质量",
+      "sources": [
+        "D:/app/cut/README.md",
+        "D:/app/cut/frontend/package.json",
+        "D:/app/cut/backend/requirements.txt"
+      ],
+      "codeRoot": "D:/app/cut",
+      "category": "媒体与语音创作",
+      "path": "D:/app/cut",
+      "canonicalPath": "D:/app/cut",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "shortvideo",
+      "kind": "代码工程",
+      "summary": "选题到分镜再到 MP4 的代码画面短视频工坊",
+      "stack": [
+        "Node.js",
+        "Express",
+        "Playwright",
+        "FFmpeg"
+      ],
+      "stage": "已有分镜生成、逐帧渲染和成片链路；画面由代码排版",
+      "nextStep": "验收一个平台格式的完整成片与失败恢复",
+      "sources": [
+        "D:/app/shortvideo/README.md",
+        "D:/app/shortvideo/package.json"
+      ],
+      "codeRoot": "D:/app/shortvideo",
+      "category": "媒体与语音创作",
+      "path": "D:/app/shortvideo",
+      "canonicalPath": "D:/app/shortvideo",
+      "isLink": false,
+      "git": {
+        "head": "7d5a27c",
+        "lastCommitAt": "2026-11-27T23:16:14+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/shortvideo.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "bsq",
+      "kind": "代码工程",
+      "summary": "VOICEX 实时变声器，包含 DSP 音频处理与 RVC 推理接入",
+      "stack": [
+        "React",
+        "TypeScript",
+        "Web Audio",
+        "Python",
+        "RVC"
+      ],
+      "stage": "有前端和 RVC 服务；根 README 仍是 Vite 模板，设计与现有后端需对齐",
+      "nextStep": "明确实际推理路径，验证音频延迟与模型加载，并补产品说明",
+      "sources": [
+        "D:/app/bsq/.trae/documents/PRD.md",
+        "D:/app/bsq/server/rvc_server.py",
+        "D:/app/bsq/package.json"
+      ],
+      "codeRoot": "D:/app/bsq",
+      "category": "媒体与语音创作",
+      "path": "D:/app/bsq",
+      "canonicalPath": "D:/app/bsq",
+      "isLink": false,
+      "git": {
+        "head": "2383d20",
+        "lastCommitAt": "2026-10-05T22:10:09+08:00",
+        "lastCommitSubject": "chore: DSH 自动同步",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/bsq.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "novel",
+      "kind": "代码工程",
+      "summary": "多 Agent 与知识图谱驱动的中文长篇小说创作工作室",
+      "stack": [
+        "Python",
+        "FastAPI",
+        "Neo4j",
+        "MySQL 相关实现"
+      ],
+      "stage": "已有创作、审校、事实回写等模块；目录链接到 E 盘",
+      "nextStep": "核对当前工作室版本和事实回写、连续性审校闭环",
+      "sources": [
+        "D:/app/novel/README.md",
+        "D:/app/novel/docs/ARCHITECTURE.md",
+        "D:/app/novel/pyproject.toml"
+      ],
+      "codeRoot": "D:/app/novel",
+      "category": "媒体与语音创作",
+      "path": "D:/app/novel",
+      "canonicalPath": "E:/fromD/app/novel",
+      "isLink": true,
+      "git": {
+        "head": "d657ca7",
+        "lastCommitAt": "2026-11-27T23:07:50+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/novel.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "work",
+      "kind": "集成部署",
+      "summary": "语音识别与声纹平台的 NVIDIA/昇腾适配和多种离线部署资料",
+      "stack": [
+        "Python",
+        "FunASR",
+        "PyTorch",
+        "Ascend",
+        "Bash"
+      ],
+      "stage": "内含录音转文本、声纹平台及 new 下的多份工程",
+      "nextStep": "确定主开发与交付目录，建立各平台适配和部署矩阵",
+      "sources": [
+        "D:/app/work/README-nodocker.md",
+        "D:/app/work/录音转文本/README.md",
+        "D:/app/work/voiceprint-asr-platform-main/README.md"
+      ],
+      "codeRoot": "D:/app/work",
+      "category": "媒体与语音创作",
+      "path": "D:/app/work",
+      "canonicalPath": "D:/app/work",
+      "isLink": false,
+      "git": {
+        "head": "8654842",
+        "lastCommitAt": "2026-11-27T23:16:48+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "AWS",
+      "kind": "集成部署",
+      "summary": "AWS PaaS 安装与部署集合，同时混放一份声纹/转写平台工程",
+      "stack": [
+        "AWS PaaS",
+        "Java 平台包",
+        "Python",
+        "React"
+      ],
+      "stage": "包含安装包、部署应用、voiceprint 工程及无关软件目录",
+      "nextStep": "分清低代码平台环境与声纹业务工程，并指定各自主目录",
+      "sources": [
+        "D:/app/AWS/voiceprint-asr-platform-main/README.md",
+        "D:/app/AWS/voiceprint-asr-platform-main/pyproject.toml"
+      ],
+      "codeRoot": "D:/app/AWS",
+      "category": "媒体与语音创作",
+      "path": "D:/app/AWS",
+      "canonicalPath": "D:/app/AWS",
+      "isLink": false,
+      "git": {
+        "head": "8600695",
+        "lastCommitAt": "2026-11-27T23:16:45+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "game",
+      "kind": "代码工程",
+      "summary": "裂谷/拆站相关 2D、UE 白盒关卡和 Web3D 多套游戏原型",
+      "stack": [
+        "Unreal Engine",
+        "C++",
+        "Web3D",
+        "JavaScript"
+      ],
+      "stage": "多条原型线和 2D 转向策划并存，策划仍有待定项",
+      "nextStep": "指定当前主玩法与主工程，按单一可玩闭环安排开发",
+      "sources": [
+        "D:/app/game/2DPrototype/README.md",
+        "D:/app/game/DomeHallUE/DomeHallUE.uproject",
+        "D:/app/game/代号裂谷_2D版_策划案_V1.0.md"
+      ],
+      "codeRoot": "D:/app/game",
+      "category": "游戏与规则引擎",
+      "path": "D:/app/game",
+      "canonicalPath": "D:/app/game",
+      "isLink": false,
+      "git": {
+        "head": "4c54635",
+        "lastCommitAt": "2026-10-05T22:10:11+08:00",
+        "lastCommitSubject": "chore: DSH 自动同步",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/game.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "xiuxian",
+      "kind": "代码工程",
+      "summary": "修仙挂机游戏，确定性数值结算与角色、地图、生产和战斗系统",
+      "stack": [
+        "C++17",
+        "Vue",
+        "Three.js",
+        "Python"
+      ],
+      "stage": "有引擎、服务和客户端源码，包含较完整玩法说明",
+      "nextStep": "核对存档恢复、数值一致性和主要玩法的真实可玩闭环",
+      "sources": [
+        "D:/app/xiuxian/README.md",
+        "D:/app/xiuxian/engine/CMakeLists.txt",
+        "D:/app/xiuxian/web/package.json"
+      ],
+      "codeRoot": "D:/app/xiuxian",
+      "category": "游戏与规则引擎",
+      "path": "D:/app/xiuxian",
+      "canonicalPath": "D:/app/xiuxian",
+      "isLink": false,
+      "git": {
+        "head": "399ead0",
+        "lastCommitAt": "2026-11-27T23:08:18+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/xiuxian.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "Zombie_Infection",
+      "kind": "代码工程",
+      "summary": "感染禁区 DEADZONE，探索、基地经营、队伍战斗和人物 AI 游戏",
+      "stack": [
+        "Unity",
+        "C#",
+        "Node.js 人物网关"
+      ],
+      "stage": "主工程在 deadzone，已有 Git 和 Windows 构建；README 为阶段版本说明",
+      "nextStep": "按当前阶段构建核对可玩路径、存档兼容和人物网关边界",
+      "sources": [
+        "D:/app/Zombie_Infection/deadzone/README.md",
+        "D:/app/Zombie_Infection/deadzone/Unity/README.md",
+        "D:/app/Zombie_Infection/deadzone/ai/README.md"
+      ],
+      "codeRoot": "D:/app/Zombie_Infection/deadzone",
+      "category": "游戏与规则引擎",
+      "path": "D:/app/Zombie_Infection",
+      "canonicalPath": "D:/app/Zombie_Infection",
+      "isLink": false,
+      "git": {
+        "path": "D:/app/Zombie_Infection/deadzone",
+        "head": "1899673",
+        "lastCommitAt": "2026-11-27T11:11:37+08:00"
+      }
+    },
+    {
+      "name": "Destiny",
+      "kind": "代码工程",
+      "summary": "紫微排盘、规则计分、可追溯解读与 OCR 输入的命理规则引擎",
+      "stack": [
+        "Python",
+        "标准库 HTTP",
+        "OCR 可选"
+      ],
+      "stage": "已有 CLI、HTTP、规则包及测试结构；历法输入范围有明确约束",
+      "nextStep": "按现有规则口径核对输入、盘面与解释链，保持规则计算和模型解读职责清晰",
+      "sources": [
+        "D:/app/Destiny/README.md",
+        "D:/app/Destiny/AGENTS.md"
+      ],
+      "codeRoot": "D:/app/Destiny",
+      "category": "游戏与规则引擎",
+      "path": "D:/app/Destiny",
+      "canonicalPath": "D:/app/Destiny",
+      "isLink": false,
+      "git": {
+        "head": "3d6b502",
+        "lastCommitAt": "2026-11-27T23:06:53+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/ziwei-reading.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "3D-diffusion",
+      "kind": "研究实验",
+      "summary": "单/多照片的人体、服饰资产化与三维补全算法研究",
+      "stack": [
+        "算法规格",
+        "Python",
+        "GLB 渲染与推理脚本"
+      ],
+      "stage": "已有形式化方案和少量研究脚本；旧会话摘录的空目录说法已过时",
+      "nextStep": "完成最小样本的可重放实验，明确与 Vestra 的研究关联和实现接口",
+      "sources": [
+        "D:/app/3D-diffusion/notes/算法设计-02-形式化规格.md",
+        "D:/app/3D-diffusion/scripts/run_h3d_single.py"
+      ],
+      "codeRoot": "D:/app/3D-diffusion",
+      "category": "研究与方案资料",
+      "path": "D:/app/3D-diffusion",
+      "canonicalPath": "D:/app/3D-diffusion",
+      "isLink": false,
+      "git": {
+        "head": "4abe02a",
+        "lastCommitAt": "2026-11-27T23:16:19+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/3D-diffusion.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "Clora",
+      "kind": "研究实验",
+      "summary": "大脑模型、知识图谱记忆和可证伪的因果干预研究",
+      "stack": [
+        "Python",
+        "PyTorch",
+        "实验协议",
+        "快照/干预模块"
+      ],
+      "stage": "旧 v1 已归档；新线已有实验/干预代码，机制结论与评测仍需区分",
+      "nextStep": "按当前协议建立对照与结果台账，同步仍写定题阶段的 README",
+      "sources": [
+        "D:/app/Clora/README.md",
+        "D:/app/Clora/notes/大脑模型-八项干预现状.md"
+      ],
+      "codeRoot": "D:/app/Clora",
+      "category": "研究与方案资料",
+      "path": "D:/app/Clora",
+      "canonicalPath": "E:/fromD/app/Clora",
+      "isLink": true,
+      "git": {
+        "head": "83f5f32",
+        "lastCommitAt": "2026-11-27T23:11:43+08:00",
+        "lastCommitSubject": "chore: 同步本地最新代码与文档",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/Clora.git",
+        "modifiedTrackedFiles": 18
+      }
+    },
+    {
+      "name": "diffusion-LLM",
+      "kind": "研究实验",
+      "summary": "离散扩散解码顺序、掩码补全与多跳知识图谱问答研究",
+      "stack": [
+        "理论文档",
+        "实验协议",
+        "Python 分析"
+      ],
+      "stage": "有修订理论、数据集分析和实验计划",
+      "nextStep": "按最新协议完成受控对照，并保存可核对的结果",
+      "sources": [
+        "D:/app/diffusion-LLM/THEORY.md",
+        "D:/app/diffusion-LLM/EXPERIMENT-PLAN-v3.md",
+        "D:/app/diffusion-LLM/FINDINGS.md"
+      ],
+      "codeRoot": "D:/app/diffusion-LLM",
+      "category": "研究与方案资料",
+      "path": "D:/app/diffusion-LLM",
+      "canonicalPath": "D:/app/diffusion-LLM",
+      "isLink": false,
+      "git": {
+        "head": "46bc271",
+        "lastCommitAt": "2026-11-27T23:16:16+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/diffusion-LLM.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "AI-process",
+      "kind": "方案设计",
+      "summary": "多智能体驱动的虚拟工厂、排产、运输、装配和质检设计",
+      "stack": [
+        "Agent 架构",
+        "数字产线仿真设计"
+      ],
+      "stage": "当前可见成果为两份架构/设计文档",
+      "nextStep": "定义最小 PlantAdapter 和可回放场景，再进入实现",
+      "sources": [
+        "D:/app/AI-process/notes/AI工艺-虚拟自动工厂-agent设计.md",
+        "D:/app/AI-process/notes/AI工艺-superagent-物联网多智能体架构.md"
+      ],
+      "codeRoot": "D:/app/AI-process",
+      "category": "研究与方案资料",
+      "path": "D:/app/AI-process",
+      "canonicalPath": "D:/app/AI-process",
+      "isLink": false,
+      "git": {
+        "head": "520831c",
+        "lastCommitAt": "2026-11-27T23:16:33+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "内网大模型",
+      "kind": "方案设计",
+      "summary": "公司内网模型、国产算力、推理引擎和 DSH 接入的部署方案",
+      "stack": [
+        "部署选型文档",
+        "国产算力方案"
+      ],
+      "stage": "有调研方案；价格、性能和环境就绪均不能由文档直接认定",
+      "nextStep": "核实实际硬件约束和部署目标，再制定实机压测计划",
+      "sources": [
+        "D:/app/内网大模型/notes/公司内网大模型部署方案-20261016.md"
+      ],
+      "codeRoot": "D:/app/内网大模型",
+      "category": "研究与方案资料",
+      "path": "D:/app/内网大模型",
+      "canonicalPath": "D:/app/内网大模型",
+      "isLink": false,
+      "git": {
+        "head": "a3608bb",
+        "lastCommitAt": "2026-11-27T23:16:38+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "roundtable",
+      "kind": "方案设计",
+      "summary": "圆桌、多大脑空间和主管/流水线/辩论等多 Agent 编排设计",
+      "stack": [
+        "编排设计",
+        "研究笔记"
+      ],
+      "stage": "该目录主要为设计和认知机制资料，未见独立应用入口",
+      "nextStep": "将设计能力映射到实际运行时，明确需要落地的一种编排模式",
+      "sources": [
+        "D:/app/roundtable/notes/多大脑空间-架构编排-2026-10-18.md"
+      ],
+      "codeRoot": "D:/app/roundtable",
+      "category": "研究与方案资料",
+      "path": "D:/app/roundtable",
+      "canonicalPath": "D:/app/roundtable",
+      "isLink": false,
+      "git": {
+        "head": "867e664",
+        "lastCommitAt": "2026-11-27T23:16:22+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/roundtable.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "conflict-engine",
+      "kind": "公共组件",
+      "summary": "跨文献断言归一、矛盾挖掘与证据裁决的独立引擎",
+      "stack": [
+        "Python",
+        "零依赖核心设计"
+      ],
+      "stage": "README 为 P1 骨架和 CLI，P2 后核心能力未开始",
+      "nextStep": "先确认断言模型与验收样本，再实现首个可测试判定模块",
+      "sources": [
+        "D:/app/conflict-engine/README.md",
+        "D:/app/conflict-engine/pyproject.toml"
+      ],
+      "codeRoot": "D:/app/conflict-engine",
+      "category": "研究与方案资料",
+      "path": "D:/app/conflict-engine",
+      "canonicalPath": "D:/app/conflict-engine",
+      "isLink": false,
+      "git": {
+        "head": "0da109c",
+        "lastCommitAt": "2026-10-06T05:41:33+08:00",
+        "lastCommitSubject": "P0/P1: 方案与接口契约 + 工程骨架（零依赖门禁 + CLI 空壳，18 项测试全绿）",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/conflict-engine.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "kmerge",
+      "kind": "研究实验",
+      "summary": "DSH 历史升级冲突处理、gitignore 合并与构建探针实验",
+      "stack": [
+        "Git",
+        "Node.js",
+        "TypeScript"
+      ],
+      "stage": "主要为实验和历史任务简报，简报引用的旧 worktree 已不在 app 下",
+      "nextStep": "整理可复用合并经验与探针，将旧执行任务保留为历史记录",
+      "sources": [
+        "D:/app/kmerge/BRIEF.md",
+        "D:/app/kmerge/spike-remote/README.md"
+      ],
+      "codeRoot": "D:/app/kmerge",
+      "category": "研究与方案资料",
+      "path": "D:/app/kmerge",
+      "canonicalPath": "D:/app/kmerge",
+      "isLink": false,
+      "git": {
+        "head": "cacbd3d",
+        "lastCommitAt": "2026-11-27T23:16:26+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "origin": "https://github.com/yue644047-spec/kmerge.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "UsrfulTry",
+      "kind": "研究实验",
+      "summary": "AWS/EOS 低代码平台耦合、外部组件封装与部署验证研究",
+      "stack": [
+        "Java 平台集成研究",
+        "探针和反编译资料"
+      ],
+      "stage": "有研究记录及平台样例/探针目录",
+      "nextStep": "把可复用接入结论同步到 zhjygl、企业 Harness 或 AWS 插件的正式说明",
+      "sources": [
+        "D:/app/UsrfulTry/notes/低代码平台耦合-研究记录.md"
+      ],
+      "codeRoot": "D:/app/UsrfulTry",
+      "category": "研究与方案资料",
+      "path": "D:/app/UsrfulTry",
+      "canonicalPath": "D:/app/UsrfulTry",
+      "isLink": false,
+      "git": {
+        "head": "cc1ea87",
+        "lastCommitAt": "2026-11-27T23:16:57+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "interview",
+      "kind": "知识资料",
+      "summary": "岗位分类、项目讲法、面试追问与笔试备考材料",
+      "stack": [
+        "Markdown 资料"
+      ],
+      "stage": "资料包，不是独立应用；与 resume 素材有关联",
+      "nextStep": "跟随真实项目和简历更新证据与讲法",
+      "sources": [
+        "D:/app/interview/README.md"
+      ],
+      "codeRoot": "D:/app/interview",
+      "category": "研究与方案资料",
+      "path": "D:/app/interview",
+      "canonicalPath": "D:/app/interview",
+      "isLink": false,
+      "git": {
+        "head": "8c1b6ad",
+        "lastCommitAt": "2026-11-27T23:16:36+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "fuxi",
+      "kind": "知识资料",
+      "summary": "软考信息系统管理工程师复习资料与练习资源",
+      "stack": [
+        "Markdown",
+        "Anki/练习资料"
+      ],
+      "stage": "现有内容是历史备考资料包",
+      "nextStep": "明确复用范围，按实际需要更新资料版本",
+      "sources": [
+        "D:/app/fuxi/软考中级-信息系统管理工程师/README.md"
+      ],
+      "codeRoot": "D:/app/fuxi",
+      "category": "研究与方案资料",
+      "path": "D:/app/fuxi",
+      "canonicalPath": "D:/app/fuxi",
+      "isLink": false,
+      "git": {
+        "head": "7f29583",
+        "lastCommitAt": "2026-10-05T22:10:28+08:00",
+        "lastCommitSubject": "chore: DSH 自动同步",
+        "branch": "main",
+        "origin": "git@github.com:yue644047-spec/fuxi.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "提示词",
+      "kind": "知识资料",
+      "summary": "快慢统一空间与共同进化协议提示词",
+      "stack": [
+        "Markdown 提示词"
+      ],
+      "stage": "提示词和概念设计资产，未见独立执行程序",
+      "nextStep": "为适用任务定义可观察的效果评估",
+      "sources": [
+        "D:/app/提示词/快慢统一空间_共同进化提示词.md"
+      ],
+      "codeRoot": "D:/app/提示词",
+      "category": "研究与方案资料",
+      "path": "D:/app/提示词",
+      "canonicalPath": "D:/app/提示词",
+      "isLink": false,
+      "git": {
+        "head": "3bd48d7",
+        "lastCommitAt": "2026-11-27T23:15:02+08:00",
+        "lastCommitSubject": "chore: 同步本地代码与文档",
+        "branch": "master",
+        "origin": "https://github.com/yue644047-spec/prompts-coevolution.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "科研",
+      "kind": "配置空壳",
+      "summary": "科研工作区与技能配置占位",
+      "stack": [
+        "Git",
+        ".agents/skills"
+      ],
+      "stage": "可见内容为项目/技能配置，未见独立业务资料或代码",
+      "nextStep": "明确研究问题、项目入口和预期产物",
+      "sources": [],
+      "codeRoot": "D:/app/科研",
+      "category": "研究与方案资料",
+      "path": "D:/app/科研",
+      "canonicalPath": "D:/app/科研",
+      "isLink": false,
+      "git": {
+        "head": "6afaf33",
+        "lastCommitAt": "2026-11-27T23:15:15+08:00",
+        "lastCommitSubject": "chore: 同步本地代码与文档",
+        "branch": "master",
+        "origin": "https://github.com/yue644047-spec/research-agents.git",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "idea-archive",
+      "kind": "历史归档",
+      "summary": "按月份保存的旧点子与研究材料",
+      "stack": [
+        "Markdown 归档"
+      ],
+      "stage": "历史资料目录",
+      "nextStep": "建立主题索引和与现有项目的关联",
+      "sources": [],
+      "codeRoot": "D:/app/idea-archive",
+      "category": "研究与方案资料",
+      "path": "D:/app/idea-archive",
+      "canonicalPath": "D:/app/idea-archive",
+      "isLink": false,
+      "git": {
+        "head": "d9eee45",
+        "lastCommitAt": "2026-11-27T23:16:31+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "blender",
+      "kind": "运行环境",
+      "summary": "Blender 软件安装目录",
+      "stack": [
+        "Blender 安装包"
+      ],
+      "stage": "第三方运行环境",
+      "nextStep": "作为三维相关工程的工具依赖记录版本",
+      "sources": [],
+      "codeRoot": "D:/app/blender",
+      "category": "运行环境与素材",
+      "path": "D:/app/blender",
+      "canonicalPath": "D:/app/blender",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "neo4j",
+      "kind": "运行环境",
+      "summary": "各项目 Neo4j 实例的启停工具与端口绑定总账",
+      "stack": [
+        "Neo4j",
+        "启动脚本"
+      ],
+      "stage": "基础设施工具和说明，不是新的业务产品",
+      "nextStep": "维护实例到项目的绑定和当前图存储选型",
+      "sources": [
+        "D:/app/neo4j/notes/Neo4j工具-一项目一实例绑定表.md"
+      ],
+      "codeRoot": "D:/app/neo4j",
+      "category": "运行环境与素材",
+      "path": "D:/app/neo4j",
+      "canonicalPath": "D:/app/neo4j",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "tool",
+      "kind": "运行环境",
+      "summary": "MySQL 8 等本机工具的安装与启停目录",
+      "stack": [
+        "MySQL",
+        "批处理脚本"
+      ],
+      "stage": "软件环境",
+      "nextStep": "登记对应业务工程与实例配置入口",
+      "sources": [],
+      "codeRoot": "D:/app/tool",
+      "category": "运行环境与素材",
+      "path": "D:/app/tool",
+      "canonicalPath": "D:/app/tool",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "Files",
+      "kind": "集成部署",
+      "summary": "便携 RuoYi/文件预览栈、WiFiDrop 和桌面右键菜单等工具集合",
+      "stack": [
+        "Java",
+        "MySQL",
+        "Redis",
+        "Nginx",
+        "Python/Windows 工具"
+      ],
+      "stage": "多个子工具混放，其中既有运行栈也有自有代码",
+      "nextStep": "按子工具拆登记，记录启动入口与对应用途",
+      "sources": [
+        "D:/app/Files/ruoyi4.8.1/README.md",
+        "D:/app/Files/WiFiDrop/使用说明.txt",
+        "D:/app/Files/桌面右键菜单管理/app/右键菜单管理器.pyw"
+      ],
+      "codeRoot": "D:/app/Files",
+      "category": "运行环境与素材",
+      "path": "D:/app/Files",
+      "canonicalPath": "D:/app/Files",
+      "isLink": false,
+      "git": {
+        "head": "5e7c71e",
+        "lastCommitAt": "2026-11-27T23:16:54+08:00",
+        "lastCommitSubject": "feat: initial import (clean source)",
+        "branch": "main",
+        "modifiedTrackedFiles": 0
+      }
+    },
+    {
+      "name": "outputs",
+      "kind": "素材产物",
+      "summary": "三维头模、四视图与渲染等一次性输出",
+      "stack": [
+        "GLB",
+        "PNG",
+        "JSON 产物"
+      ],
+      "stage": "可见内容为 stylized-head-cc0 输出目录",
+      "nextStep": "挂接来源工程、用途和产物版本",
+      "sources": [],
+      "codeRoot": "D:/app/outputs",
+      "category": "运行环境与素材",
+      "path": "D:/app/outputs",
+      "canonicalPath": "D:/app/outputs",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "wallpaper-themes",
+      "kind": "素材产物",
+      "summary": "DSH 壁纸与主题皮肤的集中索引库",
+      "stack": [
+        "壁纸",
+        "CSS 皮肤",
+        "JSON 索引"
+      ],
+      "stage": "素材库，目录链接到 E 盘",
+      "nextStep": "保持资源索引与使用方的对应关系",
+      "sources": [
+        "D:/app/wallpaper-themes/README.md",
+        "D:/app/wallpaper-themes/index.md"
+      ],
+      "codeRoot": "D:/app/wallpaper-themes",
+      "category": "运行环境与素材",
+      "path": "D:/app/wallpaper-themes",
+      "canonicalPath": "E:/fromD/app/wallpaper-themes",
+      "isLink": true,
+      "git": null
+    },
+    {
+      "name": "plugin",
+      "kind": "实验残留",
+      "summary": "历史插件/typert 调试日志与探针输出",
+      "stack": [
+        "日志",
+        "文本探针"
+      ],
+      "stage": "当前仅见三个日志/探针文件",
+      "nextStep": "核对是否仍有诊断价值，再由用户决定归档处置",
+      "sources": [],
+      "codeRoot": "D:/app/plugin",
+      "category": "运行环境与素材",
+      "path": "D:/app/plugin",
+      "canonicalPath": "D:/app/plugin",
+      "isLink": false,
+      "git": null
+    },
+    {
+      "name": "新建文件夹",
+      "kind": "配置空壳",
+      "summary": "空目录",
+      "stack": [],
+      "stage": "本次读取为空",
+      "nextStep": "有明确用途时再登记项目",
+      "sources": [],
+      "codeRoot": "D:/app/新建文件夹",
+      "category": "运行环境与素材",
+      "path": "D:/app/新建文件夹",
+      "canonicalPath": "D:/app/新建文件夹",
+      "isLink": false,
+      "git": null
+    }
+  ]
+}
