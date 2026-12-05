@@ -1,10 +1,10 @@
 # 个人工作台（Jws 托管）
 
-个人工作台的界面、入口、内核和数据都归 Jws。DeepSeek Harness（下称 DSH）只剩两件事：提供引擎程序、被调用模型。两边的数据互不读写，可以同时开着。
+个人工作台的界面源码、私有插件、入口和数据都归 Jws。DeepSeek Harness（下称 DSH）只提供官方引擎程序与模型调用。两边的数据互不读写，可以同时开着。
 
 ## 怎么用
 
-双击桌面上的「个人工作台」，或运行 `.\Start-Workbench.ps1`。窗口标题是「个人工作台 · Jws」。
+双击桌面上的「个人工作台」，或运行 `.\Start-Workbench.ps1 -Dev`。桌面按钮默认启用实时热更新（Vite HMR）：修改 `workbench/frontend/src/` 下的代码并保存后，工作台界面会即时更新，无需重新打包或重启；窗口内也可用 `F5` / `Ctrl+R` 刷新、`F12` 开关开发者工具。如需运行静态构建产物版，可执行 `.\Start-Workbench.ps1` 或 `.\Install-Workbench.ps1 -NoDev`。
 
 托盘菜单里有「打开 Jws 面板」，那是 Jws 自己的交办、收集箱、币圈等页面。只想开面板：
 
@@ -12,82 +12,93 @@
 .\Start-Workbench.ps1 -Panel
 ```
 
+## 抖音直播弹幕互动
+
+顶部「直播模式」打开弹幕互动控制区，可框选自己直播伴侣的弹幕区域，使用本机 Umi-OCR 识别、去重和挑选问题，再由 Jws 现有模型生成回答。支持人工检查后播出、自动回复、系统语音和独立字幕窗口。首次安装、操作与验证见 [直播互动说明](../docs/live-interaction.md)。
+
+## 项目管理 Agent
+
+左侧「项目管理」用于集中维护多个项目的目标、优先级、阻塞和下一步，并调度资料收集、信息分析、算法撰写和项目拆解 Agent。协作按任务依赖执行，产物按项目保存；失败可续接，生成的代码和方案可以转入研发会话继续实施。详见 [使用说明与执行范围](../docs/project-management-agent.md)。
+
 ## 数据在哪
 
 | 东西 | 位置 |
 | --- | --- |
-| 工作台的会话、记忆、待办、附件 | `D:\app\Jws\data\kernel-home` |
-| 工作台的内核配置与插件 | `D:\app\Jws\data\kernel-home\profiles\workbench` |
-| DSH 自己的数据 | `%USERPROFILE%\.dsh`（工作台不再读写它） |
+| 工作台会话、阶段与产物 | `hub/data/studio/` |
+| 知识大脑（工作台与 Hub 共用） | `hub/data/brain/local-brain.json` |
+| 事项、协作、行情、币圈数据 | `hub/data/assistant/`、`hub/data/runtime/`、`hub/data/external/`、`hub/data/crypto/` |
+| 前端源码与构建产物 | `workbench/frontend/`、`workbench/dist/`（不进版本库） |
 
-两边各有一份，改一边不影响另一边。工作台的这份是首次分离时从 DSH 复制过来的快照，之后的对话、笔记、待办只写进工作台这份。
+工作台与 Hub 共用同一份知识大脑数据，因此同一时刻只允许一个写入方。本地数据文件损坏时保留原文件并报错，不会以空状态覆盖。
 
-## 首次准备：把数据分开
+## 启动方式
 
 ```powershell
-node workbench/separate-kernel.mjs
+pnpm start     # 生产模式
+pnpm dev       # 开发模式（前端热更新）
 ```
 
-做三件事：把 `%USERPROFILE%\.dsh` 的数据复制到 `D:\app\Jws\data\kernel-home`；把 `profiles/desktop` 复制成 `profiles/workbench`；把副本里写死的老路径改成新路径。
+`workbench/separate-kernel.mjs` 已删除，不再需要单独分离内核数据。工作台服务与 Hub 共用同一份知识大脑数据（`hub/data/brain/local-brain.json`）：
 
-可以重复跑，但它是复制：DSH 那边后来新增的文件会被搬过来覆盖同名文件，工作台这边独有的文件保留。
+- 同一进程内注入并复用同一个知识大脑实例。
+- 独立 Hub 已占用端口时，通过带 token 校验的本机接口复用该 Hub；无法确认身份或数据目录不一致时停止共享写入并记录原因。
+- 本地数据文件损坏时保留原文件并报错，不会以空状态覆盖。
 
-为什么需要单独一份：DSH 的启动器不允许在桌面端之外启动 `desktop` 配置（原话 `profile "desktop" is managed exclusively by the Electron application`）。而且两个内核共用一份数据时，会话库、记忆库、待办板会互相抢写。
+## 测试入口
 
-## 内核怎么来
+```powershell
+pnpm run test:workbench   # workbench/test/*.test.ts + workbench/test/host.test.mjs
+```
 
-默认由 Jws 自己启动：`dsh --profile workbench web --no-open --port 0`，数据目录是上面那份，窗口关掉时内核一起退出。首次启动通常十几秒，窗口会先显示一行启动提示。
+## 服务怎么来
 
-两种例外：
+`workbench/start.mjs` 是唯一入口，由它启动 Hub、工作台服务与前端，不再有独立的内核分离脚本，也不再调用 `dsh` 命令。
 
-- `--kernel <地址>` 或 `JWS_WORKBENCH_KERNEL`：直接用给定内核，不启动。
-- `--reuse`：复用 DSH 桌面端正在跑的内核（读它的日志找地址）。注意这时用的是 DSH 那份数据，不是工作台自己的。
+- 同进程内先启动 Hub，再把同一个知识大脑实例注入工作台服务，只有一份实例写 `hub/data`。
+- 若独立 Hub 已占用端口，`start.mjs` 会带 token 请求 `/api/identity` 校验服务标识与 `dataDir`：一致则通过本机接口复用该 Hub，不构造第二个实例；无法确认身份或数据目录不一致时停止共享写入，并在日志中写明原因。
+- 提醒服务只由持有数据所有权的一方启动，不会重复启动。
 
 ## 参数
 
 | 参数 | 说明 |
 | --- | --- |
-| `--kernel <url>` | 直接用这个内核地址（要带 `?token=`），跳过查找与自启 |
-| `--port <n>` | 宿主监听端口，0 表示让系统挑 |
-| `--dist <dir>` | 前端构建产物目录，默认本目录 `dist/` |
-| `--home <dir>` | 工作台内核的数据目录，默认 `D:\app\Jws\data\kernel-home` |
-| `--profile <name>` | 内核配置名，默认 `workbench` |
-| `--dsh-bin <path>` | 内核启动器，默认优先用 DSH 安装后自带的那个 |
+| `--port <n>` | 工作台宿主监听端口，0 表示让系统挑 |
 | `--token <s>` | 本宿主的口令，默认随机 |
-| `--reuse` | 复用 DSH 桌面端的内核，不自己启动 |
-| `--reuse-home <dir>` | 配合 `--reuse`，去哪里找 DSH 留下的内核地址 |
 
-环境变量同名：`JWS_WORKBENCH_KERNEL`、`JWS_WORKBENCH_DIST`、`JWS_WORKBENCH_HOME`、`JWS_WORKBENCH_PROFILE`、`JWS_DSH_BIN`、`JWS_WORKBENCH_TOKEN`、`JWS_WORKBENCH_REUSE`。`JWS_WORKBENCH_LOG=1` 会把每条转发的请求和状态码打到标准错误。
+环境变量：`JWS_WORKBENCH_TOKEN`、`JWS_WORKBENCH_LOG=1`（把每条转发的请求和状态码打到标准错误）。页面只从 Jws 的 `workbench/dist/` 提供，没有旧构建或 DSH 前端回退。
 
 ## 前端构建产物
 
-页面文件是工作台前端的构建结果。镜像到本目录后，Jws 不再依赖 DSH 检出里的文件路径：
+页面源码和资源在 `workbench/frontend/`。同步命令先用 pnpm 构建这份源码，再把本地产物同步到 `workbench/dist/`：
 
 ```powershell
 npm run sync
 ```
 
-约 481 MB，含历史构建留下的分块；`dist/` 不进版本库。DSH 那边重新构建前端之后再跑一次。
+`dist/` 不进版本库。修改 Jws 前端源码后再运行一次；该命令不读取 DSH 的前端源码或构建产物。
 
 ## 安全边界
 
 - 宿主只监听 `127.0.0.1`。
 - 页面有单独口令，URL 形如 `/launch?token=...`，随后换成 `HttpOnly` Cookie，刷新不用再带。
-- 转发给内核的请求会把 `Host`、`Origin` 改回内核自己的地址，并附上内核登录 Cookie；这枚 Cookie 只在本进程内存里，不落盘、不回给页面。
+- `/api`、`/personal-control`、`/workbench-appearance`、`/wallpaper-sources`、`/workbench-accounting` 及对应 WebSocket 显式转发到内核，不会被 SPA 的 `index.html` 截获。
+- 上述路由转发时会把 `Host`、`Origin` 改回内核自己的地址，并附上内核登录 Cookie；这枚 Cookie 只在本进程内存里，不落盘、不回给页面。
 - 日志不写内核口令和页面口令。
 
 ## 验证
 
+在 Jws 根目录执行：
+
 ```powershell
-cd workbench
-npm test
+pnpm run test:workbench      # workbench/test/*.test.ts + workbench/test/host.test.mjs
+pnpm run typecheck:frontend
+pnpm exec tsc -p workbench/tsconfig.json
+pnpm run build:frontend
 ```
 
-四个用例：无口令拒绝、`/launch` 发 Cookie、静态文件与缓存头、接口转发带上内核 Cookie 与 `Host`、WebSocket 升级转发。
-
-分离是否成功，看两点：`artifacts/desktop/desktop.log` 里 `数据目录=D:\app\Jws\data\kernel-home`；工作台里跑一轮对话后，`C:\Users\Administrator\.dsh\sessions` 下不出现新目录。
+`host.test.mjs` 覆盖宿主口令、`/launch` 发 Cookie、静态文件与缓存头、HTTP 路由转发与相似路径不被误代理；`studio.test.ts` 覆盖续接上下文、截断挂起、验收判定、Git 交付约束与中断恢复。
 
 ## 出问题
 
-- 窗口标题变成「Jws 面板 · 个人工作台未连接」：内核没起来。`artifacts/desktop/desktop.log` 最后一条 `[workbench]` 写着原因，常见是分离还没做，或 DSH 安装目录被移动。
-- 想退回共用 DSH 的数据：`--reuse` 启动一次即可；配置文件没有被改过。
+- 窗口标题变成「Jws 面板 · 个人工作台未连接」：服务没起来。`artifacts/desktop/desktop.log` 最后一条 `[workbench]` 写着原因。
+- 日志提示知识大脑只读降级：独立 Hub 已占用端口但身份或数据目录校验未通过，工作台不会写入共享数据。关闭独立 Hub 后重启工作台即可恢复写入。

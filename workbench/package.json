@@ -2,11 +2,11 @@
   "name": "jws-workbench",
   "private": true,
   "type": "module",
-  "description": "个人工作台在 Jws 上的宿主：自有地址与口令，必要时自起 DSH 内核并转发数据请求",
+  "description": "Jws Studio 独立工作台：Hub 数据底座 + Codex / DeepSeek / Antigravity 协作 + 实时热更新宿主",
   "scripts": {
     "start": "node start.mjs",
-    "separate": "node separate-kernel.mjs",
+    "dev": "node start.mjs --dev",
     "sync": "node sync-dist.mjs",
-    "test": "node --test --test-force-exit test/host.test.mjs"
+    "test": "node --test --test-force-exit test/*.test.ts test/host.test.mjs"
   }
 }

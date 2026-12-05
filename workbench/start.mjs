@@ -1,212 +1,422 @@
-/**
- * Start the personal workbench on Jws.
- *
- * The workbench runs its own kernel on its own data home, so it and the DSH
- * desktop app can run at the same time without sharing a session store.
- *
- *   1. --kernel <url with token>   explicit, wins over everything
- *   2. --reuse                     pick up a running desktop kernel (same data, no own kernel)
- *   3. otherwise                   boot one here: `dsh --profile workbench web`
- *
- * Jws serves the page itself and forwards data calls to whichever kernel won.
- */
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { spawn } from 'node:child_process'
-import { join, resolve } from 'node:path'
-import { homedir } from 'node:os'
-import { createWorkbenchHost } from './host.mjs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { randomBytes } from 'node:crypto';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createWorkbenchHost, derivePreviewToken } from './host.mjs';
+import { RemoteBrainClient } from './server/brain-client.ts';
+import { resolveStudioConfig } from './server/config.ts';
+import { createStudioApiHandler } from './server/handler.ts';
+import { createPipelineRunners } from './server/runners.ts';
+import { StudioService } from './server/studio.ts';
+import { TrafficGuard } from './server/traffic.ts';
+import { LiveWorkspaceMonitor } from './server/watcher.ts';
+import { LiveInteractionService } from './server/live-interaction.ts';
+import { AgentDocsService } from './server/agent-docs.ts';
+import { QaTemplateService } from './server/qa-templates.ts';
 
-const ROOT = resolve(import.meta.dirname, '..')
-const DSH_ROOT = process.env.JWS_DSH_ROOT ?? 'D:\\app\\deepseek-harness'
-/** The workbench keeps its own copy of the data; see separate-kernel.mjs. */
-const WORKBENCH_HOME = 'D:\\app\\Jws\\data\\kernel-home'
-/** Jws serves its own mirrored build when present; otherwise the DSH checkout's. */
-const LOCAL_DIST = join(import.meta.dirname, 'dist')
-const DEFAULT_DIST = existsSync(join(LOCAL_DIST, 'index.html'))
-  ? LOCAL_DIST
-  : join(DSH_ROOT, 'apps/workbench-web/dist')
-const LOG_PATTERN = /dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+)/g
-const URL_PATTERN = /dsh web: (http:\/\/127\.0\.0\.1:\d+\/?\?token=[A-Za-z0-9_-]+)/
+const ROOT = resolve(import.meta.dirname, '..');
+const LOCAL_DIST = join(import.meta.dirname, 'dist');
+const FRONTEND_DIR = join(import.meta.dirname, 'frontend');
+const VITE_BIN = join(FRONTEND_DIR, 'node_modules/vite/bin/vite.js');
+const ANSI_ESCAPE = /\x1b\[[0-9;]*m/gu;
+const VITE_URL_PATTERN = /(http:\/\/127\.0\.0\.1:\d+)/iu;
 
 function argument(name) {
-  const index = process.argv.indexOf('--' + name)
-  return index === -1 ? undefined : process.argv[index + 1]
+  const index = process.argv.indexOf('--' + name);
+  return index === -1 ? undefined : process.argv[index + 1];
 }
 
 function say(message) {
-  process.stdout.write(message + '\n')
+  process.stdout.write(message + '\n');
 }
 
 function log(message) {
-  process.stderr.write('[workbench] ' + message + '\n')
-}
-
-/** Kernels the DSH desktop host recorded, newest first. */
-function recordedKernels(home) {
-  const directory = join(home, 'logs')
-  if (!existsSync(directory)) return []
-  const files = readdirSync(directory)
-    .filter(name => name.startsWith('desktop-') && name.endsWith('.log'))
-    .map(name => join(directory, name))
-    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)
-  const found = []
-  for (const file of files) {
-    const matches = [...readFileSync(file, 'utf8').matchAll(LOG_PATTERN)].map(match => match[1])
-    found.push(...matches.reverse())
-    if (found.length >= 6) break
-  }
-  return [...new Set(found)]
-}
-
-async function kernelAccepts(url) {
-  try {
-    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(4000) })
-    return response.status === 303 || response.status === 200
-  } catch {
-    return false
-  }
-}
-
-async function discoverKernel(home) {
-  for (const url of recordedKernels(home)) {
-    if (await kernelAccepts(url)) return url
-  }
-  return undefined
-}
-
-/** The installed app's CLI matches the version the desktop app runs; the checkout's is the fallback. */
-function kernelBinary() {
-  const explicit = argument('dsh-bin') ?? process.env.JWS_DSH_BIN
-  if (explicit !== undefined) return explicit
-  const candidates = [
-    join(DSH_ROOT, 'apps/desktop/.desktop-build/development/project/node_modules/@deepseek-ai/dsh/lib/bin.js'),
-    join(DSH_ROOT, 'apps/cli/lib/bin.js'),
-  ]
-  return candidates.find(candidate => existsSync(candidate))
-}
-
-/**
- * Boot a kernel this process owns. The DSH launcher refuses its own `desktop`
- * profile outside the desktop app, so the workbench boots a profile of its own
- * that shares that profile's configuration.
- */
-function spawnKernel({ bin, home, profile }) {
-  return new Promise((resolveKernel, reject) => {
-    const environment = { ...process.env, DSH_HOME: home }
-    delete environment.ELECTRON_RUN_AS_NODE
-    const child = spawn(process.execPath, [bin, '--profile', profile, '--no-open', '--port', '0'], {
-      cwd: DSH_ROOT, env: environment, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let settled = false, buffer = '', tail = ''
-    const finish = (error, url) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (error) reject(error); else resolveKernel({ child, url })
-    }
-    const timer = setTimeout(() => {
-      finish(new Error('等待 DSH 内核启动超时；内核日志末行：' + (tail.trim().split('\n').pop() ?? '（无输出）')))
-    }, 120000)
-    const watch = chunk => {
-      buffer += chunk
-      tail = (tail + chunk).slice(-4000)
-      const matched = URL_PATTERN.exec(buffer)
-      if (matched) finish(null, matched[1])
-    }
-    child.stdout.on('data', watch)
-    child.stderr.on('data', chunk => {
-      tail = (tail + chunk).slice(-4000)
-      watch(chunk)
-    })
-    child.once('error', error => finish(error))
-    child.once('close', code => finish(new Error('DSH 内核启动失败（退出码 ' + String(code) + '）：'
-      + (tail.trim().split('\n').pop() ?? '（无输出）'))))
-  })
+  process.stderr.write('[workbench] ' + message + '\n');
 }
 
 function stopProcess(pid) {
+  if (!pid) return;
   if (process.platform !== 'win32') {
-    try { process.kill(pid, 'SIGTERM') } catch { /* already gone */ }
-    return
+    try { process.kill(pid, 'SIGTERM'); } catch { /* already exited */ }
+    return;
   }
-  spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+  spawn('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+}
+
+function freePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = createServer();
+    server.once('error', rejectPort);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      server.close(error => (error ? rejectPort(error) : resolvePort(port)));
+    });
+  });
+}
+
+/** 探测端口是否已被占用（用于在构造 Hub 实例前判断独立 Hub 是否已运行）。 */
+function isPortInUse(port, host) {
+  return new Promise(resolveUsed => {
+    const server = createServer();
+    server.once('error', err => {
+      resolveUsed(Boolean(err && (err.code === 'EADDRINUSE' || err.code === 'EACCES')));
+    });
+    server.listen(port, host, () => {
+      server.close(() => resolveUsed(false));
+    });
+  });
+}
+
+/**
+ * 校验占用端口的进程身份：只有确认它是同一数据目录的 Jws Hub 时才允许复用，
+ * 否则工作台必须停止共享写入，避免把数据写进别人的目录。
+ */
+async function probeHubIdentity(cfg) {
+  const url = `http://${cfg.host}:${String(cfg.port)}/api/identity`;
+  try {
+    const res = await fetch(url, {
+      headers: { authorization: `Bearer ${cfg.token}` },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return { ok: false, reason: `身份接口返回 HTTP ${String(res.status)}` };
+    const body = await res.json();
+    if (body?.service !== 'jws-hub') return { ok: false, reason: '占用端口的服务不是 Jws Hub' };
+    const remote = typeof body.dataDir === 'string' ? resolve(body.dataDir) : '';
+    const local = resolve(cfg.dataDir);
+    if (!remote || remote !== local) {
+      return { ok: false, reason: `数据目录不一致（远端 ${remote || '未知'}，本地 ${local}）` };
+    }
+    return { ok: true, pid: body.pid ?? null, dataDir: remote };
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** 把独立 Hub 的 HTTP 接口包装成与本地 Hub 相同的 handle(req, res) 形态。 */
+function createRemoteHubHandle(cfg, identity) {
+  const origin = `http://${cfg.host}:${String(cfg.port)}`;
+  return async (req, res) => {
+    const target = new URL(req.url ?? '/', origin);
+    const headers = { ...req.headers, authorization: `Bearer ${cfg.token}` };
+    delete headers.host;
+    delete headers['content-length'];
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+    try {
+      const upstream = await fetch(target, {
+        method: req.method,
+        headers,
+        body,
+        signal: AbortSignal.timeout(30_000),
+      });
+      const payload = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(upstream.status, {
+        'content-type': upstream.headers.get('content-type') ?? 'application/json',
+        'content-length': payload.length,
+      });
+      res.end(payload);
+    } catch (error) {
+      res.writeHead(502, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        error: '独立 Hub 转发失败：' + (error instanceof Error ? error.message : String(error)),
+        hubPid: identity.pid ?? null,
+      }));
+    }
+  };
+}
+
+async function spawnVite({ hmrTargetOrigin, hmrSecret }) {
+  if (!existsSync(VITE_BIN)) {
+    throw new Error('找不到 Vite：' + VITE_BIN);
+  }
+  const port = await freePort();
+  const env = {
+    ...process.env,
+    JWS_HMR_TARGET: hmrTargetOrigin,
+    JWS_HMR_SECRET: hmrSecret,
+  };
+  return await new Promise((resolveVite, rejectVite) => {
+    const child = spawn(process.execPath, [VITE_BIN, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+      cwd: FRONTEND_DIR,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let settled = false;
+    let buffer = '';
+    let tail = '';
+    const finish = (error, url) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) rejectVite(error);
+      else resolveVite({ child, url });
+    };
+    const timer = setTimeout(() => {
+      finish(new Error('等待 Vite 实时热更新服务器超时；末行：' + (tail.trim().split('\n').pop() ?? '（无输出）')));
+    }, 30_000);
+    const watch = chunk => {
+      const clean = String(chunk).replace(ANSI_ESCAPE, '');
+      buffer += clean;
+      tail = (tail + clean).slice(-4000);
+      const matched = VITE_URL_PATTERN.exec(buffer);
+      if (matched) finish(null, matched[1]);
+    };
+    child.stdout.on('data', watch);
+    child.stderr.on('data', watch);
+    child.once('error', error => finish(error));
+    child.once('close', code => finish(new Error('Vite 提前退出（' + String(code) + '）：' + (tail.trim().split('\n').pop() ?? ''))));
+  });
+}
+
+async function bootHub(config, runners, enableMobilePort) {
+  const { loadConfig } = await import(pathToFileURL(join(ROOT, 'hub', 'src', 'config.ts')).href);
+  const { createHub } = await import(pathToFileURL(join(ROOT, 'hub', 'src', 'server.ts')).href);
+
+  const cfg = loadConfig(config.hubConfigPath);
+  cfg.dataDir = config.hubDataDir;
+  cfg.dashboardPort = 0;
+
+  if (cfg.enableAi) {
+    cfg.modelApi = cfg.modelApi;
+  }
+
+  // 先探测端口：若独立 Hub 已占用，则不再构造第二个 Hub 实例。
+  // 两个实例各自缓存整份 hub/data 并整体写回，会互相覆盖用户数据。
+  if (enableMobilePort && (await isPortInUse(cfg.port, cfg.host))) {
+    const identity = await probeHubIdentity(cfg);
+    if (identity.ok) {
+      log(`手机接入端口 ${cfg.port} 已由同一数据目录的独立 Hub 占用（pid ${identity.pid}）：工作台复用其服务，不再构造第二个 Hub 实例`);
+      return {
+        instance: null,
+        // 通过受鉴权本机接口复用独立 Hub 的知识大脑，工作台不直接读写 local-brain.json。
+        brain: new RemoteBrainClient({ origin: `http://${cfg.host}:${String(cfg.port)}`, token: cfg.token }),
+        reused: true,
+        delegate: {
+          handle: createRemoteHubHandle(cfg, identity),
+          token: cfg.token,
+          adminToken: null,
+        },
+      };
+    }
+    log(
+      `手机接入端口 ${cfg.port} 已被占用，但无法确认占用进程是同一数据目录的 Hub（${identity.reason}）：` +
+        '工作台停止共享写入，避免覆盖 hub/data',
+    );
+    return { instance: null, brain: null, reused: false, reason: identity.reason, delegate: null };
+  }
+
+  const hub = createHub(cfg, { startScheduler: false });
+  if (enableMobilePort) {
+    const listenError = await new Promise(resolveListen => {
+      const onError = (err) => {
+        if (err && err.code === 'EADDRINUSE') {
+          log(`手机接入端口 ${cfg.port} 在启动瞬间被占用：已停止本地 Hub，避免并发写入覆盖 hub/data`);
+        } else {
+          log('Hub 手机接入监听未启动：' + (err?.message ?? '未知错误'));
+        }
+        resolveListen(err ?? new Error('listen failed'));
+      };
+      hub.server.once('error', onError);
+      hub.server.listen(cfg.port, cfg.host, () => {
+        hub.server.off('error', onError);
+        hub.start();
+        log(`Hub 数据与手机接入已就绪：${cfg.host}:${cfg.port}`);
+        resolveListen(null);
+      });
+    });
+    if (listenError) {
+      // 监听失败：立即释放实例，避免它继续持有并写入共享数据目录。
+      try { await hub.dispose?.(); } catch { /* ignore */ }
+      // 并发启动竞态：可能是另一个独立 Hub 刚抢占了端口，重新校验身份后决定是否复用。
+      const identity = await probeHubIdentity(cfg);
+      if (identity.ok) {
+        log(`手机接入端口 ${cfg.port} 在启动瞬间被独立 Hub 抢占（pid ${identity.pid}）：改为复用其服务`);
+        return {
+          instance: null,
+          brain: new RemoteBrainClient({ origin: `http://${cfg.host}:${String(cfg.port)}`, token: cfg.token }),
+          reused: true,
+          delegate: {
+            handle: createRemoteHubHandle(cfg, identity),
+            token: cfg.token,
+            adminToken: null,
+          },
+        };
+      }
+      return { instance: null, brain: null, reused: false, reason: identity.reason, delegate: null };
+    }
+  } else {
+    hub.work.start();
+  }
+
+  return {
+    instance: hub,
+    // 同进程复用 Hub 已创建的知识大脑实例：两个实例各自缓存整份数据并整体写回会互相覆盖。
+    brain: hub.brain ?? null,
+    reused: false,
+    delegate: {
+      handle: hub.handle,
+      token: cfg.token,
+      adminToken: hub.mobileAdminToken,
+    },
+  };
 }
 
 async function main() {
-  const home = resolve(argument('home') ?? process.env.JWS_WORKBENCH_HOME ?? WORKBENCH_HOME)
-  const dist = resolve(argument('dist') ?? process.env.JWS_WORKBENCH_DIST ?? DEFAULT_DIST)
-  const profile = argument('profile') ?? process.env.JWS_WORKBENCH_PROFILE ?? 'workbench'
-  const reuse = process.argv.includes('--reuse') || process.env.JWS_WORKBENCH_REUSE === '1'
+  const devMode = process.argv.includes('--dev') || process.env.JWS_WORKBENCH_DEV === '1';
+  const requestedPort = Number(argument('port') ?? 0);
+  const disableMobile = process.argv.includes('--no-mobile');
 
-  if (!existsSync(join(dist, 'index.html'))) {
-    throw new Error('找不到工作台前端构建产物：' + dist + '（运行 sync-dist.mjs 或传 --dist）')
-  }
-
-  let kernelUrl = argument('kernel') ?? process.env.JWS_WORKBENCH_KERNEL
-  let owned = null
-  if (kernelUrl === undefined && reuse) {
-    kernelUrl = await discoverKernel(resolve(argument('reuse-home') ?? join(homedir(), '.dsh')))
-    if (kernelUrl !== undefined) log('复用已运行的内核：' + new URL(kernelUrl).origin)
-  }
-  if (kernelUrl === undefined) {
-    const bin = kernelBinary()
-    if (bin === undefined) throw new Error('找不到 dsh 启动器：' + DSH_ROOT)
-    if (!existsSync(join(home, 'profiles', profile))) {
-      throw new Error('还没有工作台自己的内核配置 ' + join(home, 'profiles', profile)
-        + '；先运行 node workbench/separate-kernel.mjs')
-    }
-    log('启动 Jws 自己的内核：profile=' + profile + '，数据目录=' + home)
-    owned = await spawnKernel({ bin, home, profile })
-    kernelUrl = owned.url
-  }
-  if (!(await kernelAccepts(kernelUrl))) {
-    throw new Error('内核不响应：' + new URL(kernelUrl).origin)
+  if (!devMode && !existsSync(join(LOCAL_DIST, 'index.html'))) {
+    throw new Error('找不到前端构建产物：' + LOCAL_DIST + '（先运行 node workbench/sync-dist.mjs）');
   }
 
-  const token = argument('token') ?? process.env.JWS_WORKBENCH_TOKEN
+  const config = resolveStudioConfig({ jwsRoot: ROOT });
+  const monitor = new LiveWorkspaceMonitor();
+  const traffic = new TrafficGuard(config.hubDataDir);
+  const runners = createPipelineRunners(config, traffic);
+
+  // 先启动 Hub，再构造 StudioService：StudioService 必须复用 Hub 的知识大脑实例，
+  // 否则两个实例会各自缓存整份 hub/data 并整体写回，互相覆盖用户数据。
+  let hubBundle = null;
+  try {
+    hubBundle = await bootHub(config, runners, !disableMobile);
+  } catch (error) {
+    log('Hub 加载警告：' + (error instanceof Error ? error.message : String(error)));
+  }
+
+  // 独立 Hub 已占用端口时，工作台不得自建知识大脑实例写入同一 hub/data：
+  // 能确认身份时通过本机接口复用；无法确认时显式传 null 降级为只读并记录真实原因。
+  const brainUnavailable = !hubBundle && !disableMobile
+    ? `独立 Hub 已占用手机接入端口，工作台不写入共享知识大脑数据，避免覆盖独立 Hub 的数据${hubBundle?.reason ? `（${hubBundle.reason}）` : ''}`
+    : undefined;
+  if (brainUnavailable) log(brainUnavailable);
+
+  const studio = new StudioService(
+    config,
+    runners,
+    monitor,
+    traffic,
+    hubBundle ? hubBundle.brain : brainUnavailable ? null : undefined,
+    brainUnavailable,
+  );
+
+  const hostPort = requestedPort > 0 ? requestedPort : await freePort();
+  const hostOrigin = `http://127.0.0.1:${String(hostPort)}`;
+  const token = argument('token') ?? process.env.JWS_WORKBENCH_TOKEN ?? randomBytes(32).toString('hex');
+  const hmrSecret = randomBytes(24).toString('hex');
+  const previewToken = derivePreviewToken(token);
+  const live = new LiveInteractionService(config.studioDataDir, {
+    cwd: config.jwsRoot,
+    model: request => runners.runDeepSeek(request),
+    context: threadId => {
+      if (!threadId) return { projectName: '研发直播', topic: '直播问答', status: 'idle', stages: [] };
+      const thread = studio.getThread(threadId);
+      return {
+        projectName: thread.projectName,
+        topic: thread.title,
+        status: thread.status,
+        stages: thread.stages.map(stage => ({ title: stage.title, status: stage.status })),
+      };
+    },
+  });
+
+  const agentDocs = new AgentDocsService({
+    libraryRoot: join(config.jwsRoot, 'agent.md'),
+    allowedRoots: [config.projectsRoot, config.jwsRoot],
+  });
+  const qaTemplates = new QaTemplateService(config.studioDataDir);
+
+  const apiHandler = createStudioApiHandler({
+    config,
+    studio,
+    monitor,
+    hub: hubBundle?.delegate ?? null,
+    devMode,
+    previewToken,
+    live,
+    agentDocs,
+    qaTemplates,
+  });
+
+  let viteOwned = null;
+  let devUrl = argument('dev-url') ?? process.env.JWS_WORKBENCH_DEV_URL;
+  if (devMode && devUrl === undefined) {
+    log('启动 Vite 实时热更新服务器：' + FRONTEND_DIR);
+    viteOwned = await spawnVite({ hmrTargetOrigin: hostOrigin, hmrSecret });
+    devUrl = viteOwned.url;
+    log('Vite 实时热更新已就绪：' + devUrl);
+  }
+
   const host = createWorkbenchHost({
-    kernelUrl, distDir: dist, ...(token === undefined ? {} : { token }), log,
-    verbose: process.env.JWS_WORKBENCH_LOG === '1',
-  })
-  const port = await host.listen(Number(argument('port') ?? 0))
-  const origin = `http://127.0.0.1:${String(port)}`
-  const launchUrl = host.launchUrl(origin)
+    distDir: LOCAL_DIST,
+    ...(devUrl === undefined ? {} : { devUrl }),
+    apiHandler,
+    monitor,
+    token,
+    hmrSecret,
+    previewToken,
+    log,
+  });
+  await host.listen(hostPort);
+  const launchUrl = host.launchUrl(hostOrigin);
 
-  mkdirSync(join(import.meta.dirname), { recursive: true })
+  mkdirSync(import.meta.dirname, { recursive: true });
   writeFileSync(join(import.meta.dirname, 'runtime.json'), JSON.stringify({
     url: launchUrl,
-    origin,
-    kernel: new URL(kernelUrl).origin,
-    kernelOwned: owned !== null,
-    kernelPid: owned?.child.pid ?? null,
+    origin: hostOrigin,
+    devMode: devUrl !== undefined,
+    devUrl: devUrl ?? null,
+    vitePid: viteOwned?.child.pid ?? null,
     pid: process.pid,
     startedAt: new Date().toISOString(),
-  }, null, 2) + '\n')
+  }, null, 2) + '\n');
 
-  say('个人工作台（Jws 托管）：' + launchUrl)
-  say('__JWS_WORKBENCH_URL__ ' + launchUrl)
+  monitor.recordHmr({
+    kind: 'connected',
+    summary: devMode ? '已挂载 Vite 实时热更新 + 工作区代码监听' : '已启动静态构建工作台 + 工作区代码监听',
+    modules: [],
+    cwd: config.jwsRoot,
+  });
 
-  let stopping = false
-  const stop = async () => {
-    if (stopping) return
-    stopping = true
-    if (owned?.child.pid !== undefined) stopProcess(owned.child.pid)
-    await host.close().catch(() => {})
-    process.exit(0)
-  }
-  process.on('SIGINT', () => { void stop() })
-  process.on('SIGTERM', () => { void stop() })
-  // A parent that dies must not leave a kernel behind.
-  process.on('disconnect', () => { void stop() })
-  owned?.child.once('close', code => {
-    if (stopping) return
-    log('内核退出：' + String(code) + '；宿主关闭')
-    void host.close().catch(() => {})
-    process.exit(1)
-  })
+  say('个人工作台（Jws v2' + (devUrl === undefined ? '' : ' · 实时热更新') + '）：' + launchUrl);
+  say('__JWS_WORKBENCH_URL__ ' + launchUrl);
+
+  let stopping = false;
+  const stop = async (code = 0) => {
+    if (stopping) return;
+    stopping = true;
+    live.dispose();
+    monitor.dispose();
+    if (viteOwned?.child.pid !== undefined) stopProcess(viteOwned.child.pid);
+    await Promise.allSettled([
+      host.close(),
+      runners.dispose(),
+      hubBundle?.instance?.dispose?.() ?? Promise.resolve(),
+    ]);
+    process.exit(code);
+  };
+
+  process.on('SIGINT', () => { void stop(0); });
+  process.on('SIGTERM', () => { void stop(0); });
+  process.on('disconnect', () => { void stop(0); });
+  viteOwned?.child.once('close', code => {
+    if (stopping) return;
+    log('Vite 退出：' + String(code) + '；工作台关闭');
+    void stop(1);
+  });
 }
 
-main().catch(error => {
-  log('启动失败：' + error.message)
-  process.exit(1)
-})
+export { isPortInUse, probeHubIdentity, createRemoteHubHandle };
+
+// 仅在作为入口直接运行时启动；被测试 import 时不启动服务。
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  main().catch(error => {
+    log('启动失败：' + (error instanceof Error ? error.message : String(error)));
+    process.exit(1);
+  });
+}

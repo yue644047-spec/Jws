@@ -1,31 +1,38 @@
 /**
- * Mirror the workbench frontend build from the DSH checkout into Jws.
- *
- * The build is a plain static directory; once mirrored, Jws serves the page on
- * its own and only talks to the kernel for data and streams. Run this after a
- * DSH frontend rebuild.
+ * Build the Jws-owned workbench frontend and synchronize its static output.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
-const SOURCE = resolve(process.argv[2] ?? 'D:\\app\\deepseek-harness\\apps\\workbench-web\\dist')
-const TARGET = resolve(process.argv[3] ?? join(import.meta.dirname, 'dist'))
+const FRONTEND = join(import.meta.dirname, 'frontend')
+const SOURCE = join(FRONTEND, 'dist')
+const TARGET = join(import.meta.dirname, 'dist')
+const PNPM = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
 
+const build = spawnSync(PNPM, ['--dir', FRONTEND, 'build'], {
+  cwd: import.meta.dirname,
+  stdio: 'inherit',
+  windowsHide: true,
+  shell: process.platform === 'win32',
+})
+if (build.error) throw build.error
+if (build.status !== 0) {
+  console.error('Jws 前端构建失败，退出码 ' + String(build.status))
+  process.exit(1)
+}
 if (!existsSync(join(SOURCE, 'index.html'))) {
-  console.error('找不到前端构建产物：' + SOURCE)
+  console.error('Jws 前端构建缺少入口：' + SOURCE)
   process.exit(1)
 }
 
-// Robocopy mirrors incrementally (only changed files) and skips source maps,
-// which the page never asks for.
 const result = spawnSync('robocopy.exe', [
   SOURCE, TARGET, '/MIR', '/XF', '*.map', '/NFL', '/NDL', '/NJH', '/NJS', '/R:1', '/W:1',
 ], { stdio: 'inherit' })
 
-// Robocopy reports 1 for "copied", 2 for "extra files removed"; both are success.
-if (result.status !== 0 && result.status !== 1 && result.status !== 2) {
-  console.error('镜像失败，退出码 ' + String(result.status))
+// Robocopy reports 0-7 for success, including copied files and removed stale assets.
+if (result.status === null || result.status >= 8) {
+  console.error('同步失败，退出码 ' + String(result.status))
   process.exit(1)
 }
-console.log('已镜像到 ' + TARGET)
+console.log('已构建并同步到 ' + TARGET)
