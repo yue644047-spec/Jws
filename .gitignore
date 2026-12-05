@@ -9,6 +9,7 @@ data/
 _legacy_archive/
 node_modules/
 workbench/dist/
+workbench/frontend/dist/
 workbench/runtime.json
 .sandbox-home/
 mobile/.hvigor/
