@@ -19,13 +19,13 @@ function withTimeout(ms: number): { signal: AbortSignal; done: () => void } {
   return { signal: ctrl.signal, done: () => clearTimeout(t) };
 }
 
-async function ollamaChat(cfg: Config, model: string, userContent: string, timeoutMs = 90_000): Promise<string> {
+async function ollamaChat(cfg: Config, model: string, userContent: string, timeoutMs = 90_000, cancellation?: AbortSignal): Promise<string> {
   const { signal, done } = withTimeout(timeoutMs);
   try {
     const res = await fetch(`${cfg.ollamaUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      signal,
+      signal: cancellation ? AbortSignal.any([signal, cancellation]) : signal,
       body: JSON.stringify({
         model,
         stream: false,
@@ -83,25 +83,25 @@ export function fallbackAi(item: Item): AiResult {
   };
 }
 
-export async function classify(cfg: Config, item: Item): Promise<AiResult> {
+export async function classify(cfg: Config, item: Item, signal?: AbortSignal): Promise<AiResult> {
   const parts = [`类型：${item.kind}`];
   if (item.source) parts.push(`来源端：${item.source}`);
   if (item.app) parts.push(`来源应用：${item.app}`);
   if (item.url) parts.push(`链接：${item.url}`);
   parts.push(`内容：\n${item.text.slice(0, 4000)}`);
-  const raw = await ollamaChat(cfg, cfg.textModel, parts.join('\n'));
+  const raw = await ollamaChat(cfg, cfg.textModel, parts.join('\n'), 90_000, signal);
   const ai = parseAi(raw);
   if (!ai.title) ai.title = fallbackAi(item).title;
   return ai;
 }
 
-export async function describeImage(cfg: Config, base64: string, hint: string): Promise<string> {
+export async function describeImage(cfg: Config, base64: string, hint: string, cancellation?: AbortSignal): Promise<string> {
   const { signal, done } = withTimeout(120_000);
   try {
     const res = await fetch(`${cfg.ollamaUrl}/api/chat`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      signal,
+      signal: cancellation ? AbortSignal.any([signal, cancellation]) : signal,
       body: JSON.stringify({
         model: cfg.visionModel,
         stream: false,

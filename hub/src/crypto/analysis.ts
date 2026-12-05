@@ -6,7 +6,7 @@ import { weightPreview } from './weights.ts';
 const average=(values:number[])=>values.reduce((a,b)=>a+b,0)/values.length;
 const pct=(a:number,b:number)=>(a/b-1)*100;
 export const BIAS_LABEL={bullish:'趋势条件偏强',bearish:'趋势条件偏弱',mixed:'多空条件分歧',insufficient:'资料不足，暂不判断'};
-export const HORIZONS=[{days:1,flatBand:1}];
+export const HORIZONS=[{days:1,flatBand:1},{days:3,flatBand:2.5},{days:7,flatBand:5},{days:30,flatBand:10}];
 function hourlyIndicators(input:Candle[],now:number):NonNullable<Outlook['hourly']>{
   const rows=[...new Map(input.filter(row=>row.closeAt<=now&&row.closeAt===row.at+HOUR&&row.at%HOUR===0&&Number.isFinite(row.close)&&row.close>0).map(row=>[row.at,row])).values()].sort((a,b)=>a.at-b.at);
   let start=rows.length-1;while(start>0&&rows[start].at-rows[start-1].at===HOUR)start--;

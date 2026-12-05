@@ -1,3 +1,4 @@
+import { Operations } from '../lifecycle.ts';
 import { ROLES } from './agents.ts';
 import { isTerminal, newId, WorkStore } from './store.ts';
 import { ToolGatewayImpl } from './tools.ts';
@@ -28,6 +29,7 @@ const WAITING_ON_CHILD = new Set(['queued', 'running', 'waiting', 'paused', 'ver
  * 处理器只返回结果，状态迁移、事件和重试全部在这里，页面看到的就是这一份状态。
  */
 export class Scheduler {
+  private operations = new Operations();
   private store: WorkStore;
   private handlers: Record<RoleId, Handler>;
   private tools: ToolDeps;
@@ -60,13 +62,18 @@ export class Scheduler {
 
   stop(): void {
     this.stopped = true;
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = undefined;
+    for (const resolve of this.idleResolvers.splice(0)) resolve();
   }
+
+  async dispose(): Promise<void> { this.stop(); await this.operations.idle(); }
 
   /** 新任务、用户操作和子任务结束都通过它推进。重复调用安全。 */
   wake(): void {
     if (this.stopped) return;
     if (this.pumping) { this.again = true; return; }
-    void this.pump().catch(() => {
+    void this.operations.track(this.pump()).catch(() => {
       this.store.record('scheduler-error', '调度循环中断，未完成的任务留在磁盘，重启后可恢复');
     });
   }
@@ -160,6 +167,7 @@ export class Scheduler {
 
   /** 失败重试有短暂退避，用一个定时器在最近的重试时间唤醒，避免空转。 */
   private armWakeTimer(): void {
+    if (this.stopped) return;
     if (this.wakeTimer) { clearTimeout(this.wakeTimer); this.wakeTimer = undefined; }
     const now = this.clock();
     let earliest = Number.POSITIVE_INFINITY;
@@ -268,7 +276,7 @@ export class Scheduler {
         root,
         createTask: input => this.createTask(task.rootId, input)
       };
-      result = await withTimeout(this.handlers[task.role](context), task.budget.maxMillis);
+      result = await withTimeout(this.operations.track(Promise.resolve(this.handlers[task.role](context))), task.budget.maxMillis);
     } catch (error) {
       const latest = this.store.get(id);
       if (latest?.status === 'cancelled') { this.releaseLease(id); return; }

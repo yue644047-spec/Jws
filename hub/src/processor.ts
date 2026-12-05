@@ -1,9 +1,12 @@
+import { Operations } from './lifecycle.ts';
 import type { Config } from './config.ts';
 import { classify, describeImage, fallbackAi } from './ai.ts';
 import { Store } from './store.ts';
 import type { Item } from './store.ts';
 
 export class Processor {
+  private operations = new Operations();
+  private cancellation = new AbortController();
   private queued = new Set<string>();
   private running = false;
   private stopped = false;
@@ -17,10 +20,11 @@ export class Processor {
       if (item.status === 'new' || item.status === 'processing') this.enqueue(item.id);
     }
   }
-  enqueue(id: string): void { this.queued.add(id); queueMicrotask(() => void this.drain().catch(() => {
+  enqueue(id: string): void { this.queued.add(id); queueMicrotask(() => void this.operations.track(this.drain()).catch(() => {
     console.error('Jws：处理暂停，未完成记录保留在磁盘');
   })); }
-  stop(): void { this.stopped = true; }
+  stop(): void { this.stopped = true; this.cancellation.abort(); }
+  async dispose(): Promise<void> { this.stop(); await this.operations.idle(); }
   private async drain(): Promise<void> {
     if (this.running || this.stopped) return;
     this.running = true;
@@ -40,10 +44,10 @@ export class Processor {
           if (item.image) {
             const bytes = this.store.raw(item.image.slice('raw/'.length));
             if (!bytes) throw new Error('原始图片不存在');
-            const description = await describeImage(this.cfg, bytes.toString('base64'), item.text);
+            const description = await describeImage(this.cfg, bytes.toString('base64'), item.text, this.cancellation.signal);
             item = { ...item, text: [item.text, description].filter(Boolean).join('\n') };
           }
-          const ai = await classify(this.cfg, item);
+          const ai = await classify(this.cfg, item, this.cancellation.signal);
           this.store.update(id, { status: 'done', ai, error: null });
           this.report(id);
         } catch {

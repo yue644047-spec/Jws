@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -168,12 +168,12 @@ test('消息新鲜且重大时权重可覆盖反向技术信号，过期消息�
   const f=fixture();try{await f.service.check();const r=f.service.status().report!,news=r.evidence.find(e=>e.kind==='news')!,p=predictionRows('BTC')[0];
     Object.assign(p,{direction:'up',factors:{technical:{direction:'down',reason:'小时技术仍偏弱',evidenceIds:['hourly-BTC']},news:{direction:'up',impact:'major',surprise:'high',pricedIn:'low',reason:'新政策改变风险预期，仍需核验消化程度',evidenceIds:[news.id]},fusionReason:'重大新消息主导，覆盖反向技术信号'}});
     const result=validatePredictions([p],'BTC',r)[0];assert.equal(result.direction,'up');assert.ok(result.factors!.weights.news>=65);assert.equal(result.factors!.weights.news+result.factors!.weights.technical,100);
-    const stale=structuredClone(r);stale.evidence.find(e=>e.id===news.id)!.at=initial-4*DAY;assert.throws(()=>validatePredictions([p],'BTC',stale),/72小时/);
+    const stale=structuredClone(r);stale.evidence.find(e=>e.id===news.id)!.at=initial-8*DAY;assert.throws(()=>validatePredictions([p],'BTC',stale),/7天/);
     p.direction='down';assert.throws(()=>validatePredictions([p],'BTC',r),/重大消息/);
     p.factors.news.direction='insufficient';assert.throws(()=>validatePredictions([p],'BTC',r),/重大消息/);
     p.direction='insufficient';assert.equal(validatePredictions([p],'BTC',r)[0].factors!.weights.news,result.factors!.weights.news);
     p.factors.news.impact='normal';assert.ok(validatePredictions([p],'BTC',r)[0].factors!.weights.news<result.factors!.weights.news);
-    const unrelated=structuredClone(r);unrelated.evidence.find(e=>e.id===news.id)!.coins=['ETH'];assert.throws(()=>validatePredictions([p],'BTC',unrelated),/72小时/);
+    const unrelated=structuredClone(r);unrelated.evidence.find(e=>e.id===news.id)!.coins=['ETH'];assert.throws(()=>validatePredictions([p],'BTC',unrelated),/7天/);
   }finally{f.clean();}
 });
 
@@ -269,4 +269,18 @@ test('HTTP 鉴权、异步检查、历史报告与设置边界',async()=>{
     const data=await(await fetch(url+'/api/crypto',{headers})).json();assert.equal(data.report.outlooks.length,3);assert.equal((await fetch(url+'/api/crypto/reports/'+data.report.id,{headers})).status,200);
     const bad=await fetch(url+'/api/crypto/settings',{method:'POST',headers,body:JSON.stringify({url:'http://localhost'})});assert.equal(bad.status,400);
   }finally{await new Promise<void>(resolve=>hub.server.close(()=>resolve()));f.clean();}
+});
+test('历史预警缺失 itemId 但收集箱已有同 clientId 记录时自动回绑而不崩溃',async()=>{
+  const f=fixture();try{
+    const alertId='a1b2c3d4e5f6a1b2c3d4e5f6';
+    const ack=f.sources.receive({kind:'notification',source:'crypto-agent',app:'币圈 Agent',device:'desktop-crypto',clientId:alertId,title:'重要事件观察：测试',text:'原因\n报告：oldreportid00000000000001',createdAt:initial-1000});
+    const path=join(f.dir,'crypto','state.json');
+    mkdirSync(join(f.dir,'crypto'),{recursive:true});
+    writeFileSync(path,JSON.stringify({version:1,settings:{enabled:true,intervalMs:1800000,useModel:false,notify:false,dailyLimit:3},run:null,latest:null,reports:[],news:[],processedNews:[],alerts:[{id:alertId,reportId:'newreportid00000000000002',at:initial-1000,expiresAt:initial+DAY,title:'重要事件观察：测试',reason:'原因',evidenceIds:[],itemId:null,readAt:null,delivery:'pending',attempts:0,lastAttemptAt:null,sentAt:null,error:''}],forecasts:[],reviews:[],lastNotifyAt:0,noticeDay:'',noticeCount:0}));
+    const reopened=new CryptoService(f.cfg,f.sources,{clock:()=>initial,fetchText:f.fetcher});
+    try{
+      await reopened.flushAlerts();
+      assert.equal(reopened.status().alerts[0].itemId,ack.ack.id);
+    }finally{reopened.stop();}
+  }finally{f.clean();}
 });

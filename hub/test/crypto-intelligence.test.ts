@@ -66,7 +66,7 @@ test('扫描与预警分开持久化，交付失败后重启补投，初报去�
   const dir=mkdtempSync(join(tmpdir(),'jws-intel-outbox-'));let time=now,newItem=false,fail=true,sent=0;
   const fetcher=async(url:string)=>url.endsWith('.ics')?'BEGIN:VCALENDAR\nEND:VCALENDAR':url.includes('fomccalendars')?'2026 FOMC Meetings':'<rss><channel>'+(newItem?'<item><title>Iran launches missile attacks</title><link>https://example.com/new</link><pubDate>'+new Date(time-1000).toUTCString()+'</pubDate></item>':'')+'</channel></rss>';
   const deliver=async()=>{if(fail)throw new Error('模拟交付中断');sent++;},agent=new GlobalIntelligence(dir,()=>time,fetcher,deliver);
-  try{await agent.check();newItem=true;time+=10*60000;await agent.check();assert.equal(sent,0);agent.stop();fail=false;
+  try{await agent.check();newItem=true;time+=35*60000;await agent.check();assert.equal(sent,0);agent.stop();fail=false;
     const reopened=new GlobalIntelligence(dir,()=>time,fetcher,deliver);try{await reopened.check();assert.equal(sent,1);await reopened.check(true);assert.equal(sent,1);}finally{reopened.stop();}
   }finally{agent.stop();rmSync(dir,{recursive:true,force:true});}
 });

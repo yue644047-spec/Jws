@@ -1,3 +1,4 @@
+import { Operations } from './lifecycle.ts';
 import { spawn } from 'node:child_process';
 import type { Item } from './store.ts';
 
@@ -9,11 +10,12 @@ export const writeWindowsClipboard: ClipboardWriter = value => new Promise((reso
     '[Console]::InputEncoding=New-Object System.Text.UTF8Encoding; $value = [Console]::In.ReadToEnd(); Set-Clipboard -Value $value'], {
     windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'],
   });
-  const timeout = setTimeout(() => { processHandle.kill(); reject(new Error('剪贴板写入超时')); }, 5000);
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; processHandle.kill(); }, 5000);
   processHandle.once('error', error => { clearTimeout(timeout); reject(error); });
   processHandle.once('close', code => {
     clearTimeout(timeout);
-    if (code === 0) resolve(); else reject(new Error('剪贴板写入失败'));
+    if (timedOut) reject(new Error('剪贴板写入超时')); else if (code === 0) resolve(); else reject(new Error('剪贴板写入失败'));
   });
   processHandle.stdin.on('error', () => { /* Process failure is reported by close/error. */ });
   // Keep codes off command lines, tool output, and logs.
@@ -21,6 +23,7 @@ export const writeWindowsClipboard: ClipboardWriter = value => new Promise((reso
 });
 
 export class CodeClipboard {
+  private operations = new Operations();
   private enabled: boolean;
   private writer: ClipboardWriter;
   private pending?: Item;
@@ -38,10 +41,11 @@ export class CodeClipboard {
     if (!this.enabled || this.stopped || item.kind !== 'notification' || !item.signals?.verificationCode) return;
     if (this.pending && this.pending.createdAt > item.createdAt) return;
     this.pending = item;
-    void this.drain();
+    void this.operations.track(this.drain());
   }
   status() { return { enabled: this.enabled, lastCopiedAt: this.lastCopiedAt, error: this.error }; }
   stop(): void { this.stopped = true; this.pending = undefined; }
+  async dispose(): Promise<void> { this.stop(); await this.operations.idle(); }
   private async drain(): Promise<void> {
     if (this.running || this.stopped) return;
     this.running = true;

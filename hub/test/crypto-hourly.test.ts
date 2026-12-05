@@ -28,7 +28,7 @@ test('缺失、负数和null成交量保持未知，实际零成交量保留',()
 
 test('1天技术证据包含24小时动量、短均线、RSI、波动率与量比',()=>{
   const r=report(hours()),technical=r.outlooks[0].hourly!;
-  assert.deepEqual(HORIZONS,[{days:1,flatBand:1}]);assert.equal(technical.fresh,true);assert.equal(technical.close,171);
+  assert.deepEqual(HORIZONS,[{days:1,flatBand:1},{days:3,flatBand:2.5},{days:7,flatBand:5},{days:30,flatBand:10}]);assert.equal(technical.fresh,true);assert.equal(technical.close,171);
   assert.ok(Math.abs(technical.return24h!-(171/147-1)*100)<1e-9);assert.equal(technical.ma6,168.5);assert.equal(technical.ma24,159.5);assert.equal(technical.rsi14,100);assert.equal(technical.volumeRatio24h,2);assert.ok(technical.volatility24h!>0);
   assert.ok(r.evidence.some(e=>e.id==='hourly-BTC'&&e.text.includes('过去24小时')));assert.deepEqual(r.outlooks[0].predictions!.map(p=>p.days),[1]);
 });

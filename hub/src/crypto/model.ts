@@ -1,7 +1,7 @@
 import type { Config } from '../config.ts';
 import type { CitedPoint, Coin, FactorAnalysis, ModelJudgment, Prediction, Report } from './types.ts';
 import { credentialFor, modelRequest } from '../model-api.ts';
-import { dynamicWeights, requiredGlobalEvidence } from './weights.ts';
+import { dynamicWeights, NEWS_WINDOW_MS, requiredGlobalEvidence } from './weights.ts';
 export type ModelCall=(role:string,input:unknown,signal:AbortSignal)=>Promise<unknown>;
 export const MODEL_PROMPT_VERSION='global-event-dynamic-3';
 export function apiModel(cfg:Config,requestModel= modelRequest):ModelCall {
@@ -73,10 +73,10 @@ function validateFactors(raw:unknown,coin:Coin,report:Report):FactorAnalysis{
   if(!validIds(f.news.evidenceIds))throw new Error(coin+' 消息面evidenceIds无效或超限，只能使用本轮证据编号');
   if(!hasChinese(f.fusionReason))throw new Error(coin+' factors.fusionReason缺少有效中文融合理由');
   if(report.outlooks.find(o=>o.coin===coin)?.hourly?.fresh&&!f.technical.evidenceIds.some(id=>id==='hourly-'+coin||id==='structure-'+coin))throw new Error('1天技术判断须引用本币小时线或多周期结构，不能只引用旧日线或合约快照');
-  const fresh=f.news.evidenceIds.some(id=>report.evidence.some(e=>e.id===id&&e.kind==='news'&&e.at!==null&&e.at<=report.at&&report.at-e.at<=72*3600000&&(!e.coins||e.coins.includes(coin))));
+  const fresh=f.news.evidenceIds.some(id=>report.evidence.some(e=>e.id===id&&e.kind==='news'&&e.at!==null&&e.at<=report.at&&report.at-e.at<=NEWS_WINDOW_MS&&(!e.coins||e.coins.includes(coin))));
   const sharedIds=requiredGlobalEvidence(coin,report);
   if(sharedIds.length&&(f.news.impact==='none'||!f.news.evidenceIds.some(id=>sharedIds.includes(id))))throw new Error(coin+' 存在本币相关的重大共同国际风险，必须引用并评估对应资料；不能仅因缺少币种专属新闻将消息面排除，方向不明可标insufficient');
-  if(f.news.impact!=='none'&&!fresh)throw new Error('有效消息必须引用本轮72小时内已发布资讯；无新消息请标none');
+  if(f.news.impact!=='none'&&!fresh)throw new Error('有效消息必须引用本轮7天内已发布资讯；无新消息请标none');
   if((f.news.surprise!==undefined&&!['high','expected','unclear'].includes(f.news.surprise))||(f.news.pricedIn!==undefined&&!['low','partial','high','unclear'].includes(f.news.pricedIn)))throw new Error('消息超预期与消化程度枚举无效');
   const normalized:FactorAnalysis={technical:{...f.technical,evidenceIds:[...new Set(f.technical.evidenceIds)]},news:{...f.news,surprise:f.news.surprise??'unclear',pricedIn:f.news.pricedIn??'unclear',direction:f.news.impact==='none'?'insufficient':f.news.direction,evidenceIds:[...new Set(f.news.evidenceIds)]},weights:{news:0,technical:100},fusionReason:f.fusionReason};
   return{...normalized,...dynamicWeights(normalized,coin,report)};

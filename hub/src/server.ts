@@ -1,11 +1,13 @@
+import { Operations } from './lifecycle.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type { Config } from './config.ts';
 import { ConflictError, Store } from './store.ts';
-import type { Item } from './store.ts';
+import type { Ack, Item, NewItem } from './store.ts';
 import { InputError, validateItem } from './validation.ts';
 import { Processor } from './processor.ts';
 import { CodeClipboard } from './clipboard.ts';
@@ -19,6 +21,10 @@ import { OkxMonitor } from './external/okx.ts';
 import { CryptoError, CryptoService } from './crypto/service.ts';
 import type { CryptoOptions } from './crypto/service.ts';
 import { MobileError, MobileService } from './mobile/service.ts';
+import { KnowledgeBrainService, runBrainBackfill } from './brain/index.ts';
+import type { BrainEntryKind, BrainScopeType } from './brain/index.ts';
+import { handleUnifiedCommand } from './command/router.ts';
+import type { CommandDevice, CommandModality } from './command/router.ts';
 
 const MAX_BODY = 20 * 1024 * 1024;
 function json(res: ServerResponse, status: number, value: unknown): void {
@@ -65,7 +71,13 @@ function integer(value: string | null, fallback: number, max: number): number {
   if (!Number.isSafeInteger(parsed)) throw new InputError('分页参数过大');
   return Math.min(parsed, max);
 }
-export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWriter; notify?: Notifier; clock?: () => number; startScheduler?: boolean; fetchJson?: (url: string) => Promise<unknown>; crypto?: CryptoOptions } = {}) {
+export type HubOptions = { writeClipboard?: ClipboardWriter; notify?: Notifier; clock?: () => number; startScheduler?: boolean; fetchJson?: (url: string, signal?: AbortSignal) => Promise<unknown>; crypto?: CryptoOptions; androidApkPath?: string };
+export function createHub(cfg: Config, options: HubOptions = {}) {
+  const requests = new Operations();
+  const incoming = new Map<IncomingMessage, ServerResponse>();
+  let stopped = false;
+  let started = false;
+  let disposal: Promise<void> | undefined;
   const store = new Store(cfg.dataDir, options.clock);
   const mobile=new MobileService(cfg,options.clock),mobileAdminToken=randomBytes(32).toString('base64url');
   const assistant = new AssistantService(store, { timeZone: cfg.timeZone, quietHours: cfg.quietHours,
@@ -79,6 +91,13 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
   },()=>cfg.desktopReminders||mobile.available());
   const clipboard = new CodeClipboard(cfg.copyVerificationCodes, options.writeClipboard);
   const work = new WorkService(store, assistant, cfg, options.clock);
+  const brain = new KnowledgeBrainService({
+    dataDir: cfg.dataDir,
+    mysqlUrl: process.env.JWS_MYSQL_URL,
+    ollamaUrl: cfg.enableAi ? cfg.ollamaUrl : undefined,
+    embeddingModel: process.env.JWS_EMBEDDING_MODEL,
+    clock: options.clock,
+  });
   const cryptoAgent = new CryptoService(cfg, store, {clock:options.clock,notify:options.notify??notifyWindows,mobile:notice=>mobile.enqueue(notice),mobileAvailable:()=>mobile.available(),mobileEligible:at=>mobile.eligible(at),...options.crypto});
   mobile.setCryptoPolicy(()=>cryptoAgent.notificationPolicy());
   // All crypto notifications share one durable outbox, mute switch and budget.
@@ -104,7 +123,15 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
     clipboard.offer(store.get(result.ack.id)!);
     processor.enqueue(result.ack.id);
   }
-  const server = createServer(async (req, res) => {
+  function receiveRecord(input: NewItem) {
+    const result = store.receive(input);
+    accepted(result);
+    return result;
+  }
+  /** Validate and archive a source, then enqueue the same processing used by phone ingress. */
+  const receive = (input: unknown): Ack => receiveRecord(validateItem(input)).ack;
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    if (stopped) { json(res, 503, { error: '个人总控正在停止' }); return; }
     try {
       const path = new URL(req.url ?? '/', 'http://localhost');
       if (path.pathname === '/api/health' && req.method === 'GET') {
@@ -112,12 +139,12 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
       }
       if(path.pathname==='/api/mobile/pair'&&req.method==='POST'){json(res,200,mobile.pair(await body(req,8192),req.socket.remoteAddress??''));return;}
       if(path.pathname==='/api/mobile/android.apk'&&['GET','HEAD'].includes(req.method??'')){
-        const apk=resolve(import.meta.dirname,'../../artifacts/android/Jws-android-debug.apk');
+        const apk=options.androidApkPath ? resolve(options.androidApkPath) : resolve(import.meta.dirname,'../../artifacts/android/Jws-android-debug.apk');
         if(!existsSync(apk)){json(res,404,{error:'安卓更新包尚未构建'});return;}
         const size=statSync(apk).size;
         if(size<1000||size>30*1024*1024){json(res,503,{error:'安卓更新包无效，请重新构建'});return;}
         res.writeHead(200,{'content-type':'application/vnd.android.package-archive','content-length':size,'content-disposition':'attachment; filename="Jws-android-0.3.0.apk"','cache-control':'no-store','x-content-type-options':'nosniff'});
-        if(req.method==='HEAD')res.end();else createReadStream(apk).on('error',()=>res.destroy()).pipe(res);
+        if(req.method==='HEAD')res.end();else await pipeline(createReadStream(apk), res);
         return;
       }
       if(path.pathname==='/api/mobile/deliveries'&&req.method==='GET'){
@@ -126,6 +153,18 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
       }
       if(path.pathname==='/api/mobile/ack'&&req.method==='POST'){json(res,200,mobile.ack(req.headers.authorization?.replace(/^Bearer /,'')??'',await body(req,4096)));return;}
       if (!authorized(req, cfg.token)) { json(res, 401, { error: '接收密钥不正确' }); return; }
+      // 身份接口：供同机工作台确认“占用该端口的进程确实是同一数据目录的 Hub”，
+      // 从而决定是复用其知识大脑还是停止共享写入。必须通过 token 鉴权后才可访问。
+      if (path.pathname === '/api/identity' && req.method === 'GET') {
+        json(res, 200, {
+          ok: true,
+          service: 'jws-hub',
+          version: '0.10.0',
+          dataDir: resolve(cfg.dataDir),
+          pid: process.pid,
+        });
+        return;
+      }
       if(path.pathname.startsWith('/api/mobile/admin')){
         const desktopKey=req.headers['x-jws-desktop-admin'];const valid=typeof desktopKey==='string'&&secretEqual(desktopKey,mobileAdminToken);if(!valid){json(res,403,{error:'设备管理仅允许本机工作台访问'});return;}
         if(path.pathname==='/api/mobile/admin'&&req.method==='GET'){json(res,200,mobile.status());return;}
@@ -135,9 +174,8 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
         json(res,404,{error:'手机管理接口不存在'});return;
       }
       if (path.pathname === '/api/items' && req.method === 'POST') {
-        const result = store.receive(validateItem(await body(req)));
+        const result = receiveRecord(validateItem(await body(req)));
         json(res, result.isNew ? 201 : 200, result.ack);
-        accepted(result);
         return;
       }
       if (path.pathname === '/api/items/bulk' && req.method === 'POST') {
@@ -146,8 +184,7 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
         const validated = input.map(validateItem);
         const results = validated.map(row => {
           try {
-            const result = store.receive(row);
-            accepted(result);
+            const result = receiveRecord(row);
             return { ...result.ack, code: 200 };
           } catch (error) {
             if (error instanceof ConflictError) return { accepted: false, clientId: row.clientId, device: row.device, code: 409, error: error.message };
@@ -169,10 +206,120 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
           settings: { timeZone: cfg.timeZone, quietHours: cfg.quietHours, dailyReminderLimit: cfg.dailyReminderLimit,
             desktopReminders: cfg.desktopReminders, demo: cfg.demo }, reminderError: reminders.lastError }); return;
       }
+      if (path.pathname === '/api/tasks' && req.method === 'POST') { json(res, 201, assistant.create(await body(req))); return; }
       if (path.pathname === '/api/tasks' && req.method === 'GET') {
         json(res, 200, { tasks: assistant.list({ status: path.searchParams.get('status') ?? undefined, q: path.searchParams.get('q') ?? undefined }) }); return;
       }
       if (path.pathname === '/api/memory' && req.method === 'GET') { json(res, 200, assistant.memories()); return; }
+      if (path.pathname === '/api/brain/stats' && req.method === 'GET') {
+        json(res, 200, await brain.stats()); return;
+      }
+      if (path.pathname === '/api/brain/entries' && req.method === 'GET') {
+        const scopeType = path.searchParams.get('scopeType') as BrainScopeType | null;
+        const scopeId = path.searchParams.get('scopeId') ?? undefined;
+        const kind = path.searchParams.get('kind') as BrainEntryKind | null;
+        await brain.init();
+        const entries = await brain.storage.listEntries({
+          ...(scopeType ? { scopeType } : {}),
+          ...(scopeId ? { scopeId } : {}),
+          ...(kind ? { kind } : {}),
+          status: 'active',
+        });
+        json(res, 200, { entries }); return;
+      }
+      if (path.pathname === '/api/brain/entries' && req.method === 'POST') {
+        const input = await body(req);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('知识条目必须是 JSON 对象');
+        const row = input as Record<string, unknown>;
+        const scopeType = row.scopeType === 'global' || row.scopeType === 'domain' || row.scopeType === 'project' ? row.scopeType : 'global';
+        const kind = (['fact', 'lesson', 'preference', 'knowledge', 'episode', 'entity'].includes(String(row.kind)) ? row.kind : 'knowledge') as BrainEntryKind;
+        const created = await brain.remember({
+          scopeType,
+          scopeId: typeof row.scopeId === 'string' ? row.scopeId : undefined,
+          kind,
+          title: typeof row.title === 'string' ? row.title : '',
+          content: typeof row.content === 'string' ? row.content : '',
+          tags: Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === 'string') : [],
+          entities: Array.isArray(row.entities) ? row.entities.filter((t): t is string => typeof t === 'string') : [],
+        });
+        json(res, 201, created); return;
+      }
+      if (path.pathname === '/api/brain/recall' && req.method === 'POST') {
+        const input = await body(req);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('检索请求必须是 JSON 对象');
+        const row = input as Record<string, unknown>;
+        if (typeof row.query !== 'string' || !row.query.trim() || row.query.length > 8000) throw new InputError('检索内容需为 1–8000 个字符');
+        const result = await brain.recall({
+          query: typeof row.query === 'string' ? row.query : '',
+          projectId: typeof row.projectId === 'string' ? row.projectId : undefined,
+          domainId: typeof row.domainId === 'string' ? row.domainId : undefined,
+          crossProjects: Array.isArray(row.crossProjects) ? row.crossProjects.filter((p): p is string => typeof p === 'string') : undefined,
+          graphHops: row.graphHops === 0 || row.graphHops === 1 || row.graphHops === 2 ? row.graphHops : 1,
+          tokenBudget: typeof row.tokenBudget === 'number' ? row.tokenBudget : undefined,
+        });
+        json(res, 200, result); return;
+      }
+      const brainEntryRoute = path.pathname.match(/^\/api\/brain\/entries\/([a-zA-Z0-9_-]{1,100})$/);
+      if (brainEntryRoute && req.method === 'GET') {
+        await brain.init();
+        const entry = await brain.storage.getEntry(brainEntryRoute[1]);
+        if (!entry) { json(res, 404, { error: '知识原文不存在' }); return; }
+        if (entry.status !== 'active') { json(res, 410, { error: '该知识原文已归档或替换，请重新整理引用' }); return; }
+        json(res, 200, entry); return;
+      }
+      if (path.pathname === '/api/brain/graph' && req.method === 'GET') {
+        const scopeType = path.searchParams.get('scopeType') as BrainScopeType | null;
+        const scopeId = path.searchParams.get('scopeId') ?? undefined;
+        json(res, 200, await brain.getGraph({
+          ...(scopeType ? { scopeType } : {}),
+          ...(scopeId ? { scopeId } : {}),
+        })); return;
+      }
+      if (path.pathname === '/api/brain/promote' && req.method === 'POST') {
+        const input = await body(req);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('升格请求必须是 JSON 对象');
+        const row = input as Record<string, unknown>;
+        if (typeof row.entryId !== 'string' || !row.entryId.trim()) throw new InputError('缺少 entryId');
+        const targetScopeType = row.targetScopeType === 'domain' ? 'domain' : 'global';
+        const promoted = await brain.promoteLesson(
+          row.entryId,
+          targetScopeType,
+          typeof row.targetScopeId === 'string' ? row.targetScopeId : undefined,
+          {
+            title: typeof row.title === 'string' ? row.title : undefined,
+            content: typeof row.content === 'string' ? row.content : undefined,
+          },
+        );
+        json(res, 201, promoted); return;
+      }
+      if (path.pathname === '/api/brain/backfill' && req.method === 'POST') {
+        const jwsRoot = resolve(import.meta.dirname, '..', '..');
+        const summary = await runBrainBackfill(brain, { jwsRoot, hubDataDir: cfg.dataDir });
+        json(res, 200, summary); return;
+      }
+      if (path.pathname === '/api/command' && req.method === 'POST') {
+        const input = await body(req);
+        if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InputError('指令请求必须是 JSON 对象');
+        const row = input as Record<string, unknown>;
+        const device = (['desktop', 'web', 'android', 'harmonyos'].includes(String(row.device)) ? row.device : 'web') as CommandDevice;
+        const modality = (['voice', 'gesture', 'hotkey', 'text'].includes(String(row.modality)) ? row.modality : 'text') as CommandModality;
+        const text = typeof row.text === 'string' ? row.text : '';
+        if (!text.trim()) throw new InputError('请提供指令文本');
+        const activeContext = row.activeContext && typeof row.activeContext === 'object' && !Array.isArray(row.activeContext)
+          ? (row.activeContext as { projectId?: string; domainId?: string; clipboard?: string; recentItemIds?: string[] })
+          : undefined;
+        const response = await handleUnifiedCommand(
+          {
+            clientId: typeof row.clientId === 'string' ? row.clientId : undefined,
+            device,
+            modality,
+            text,
+            activeContext,
+          },
+          { brain, assistant, work, clock: options.clock },
+        );
+        json(res, 200, response); return;
+      }
       if (path.pathname === '/api/external' && req.method === 'GET') { json(res, 200, external.status()); return; }
       if (path.pathname === '/api/crypto' && req.method === 'GET') { json(res, 200, cryptoAgent.status()); return; }
       if (path.pathname === '/api/crypto/check' && req.method === 'POST') { json(res, 202, {run:cryptoAgent.requestCheck()}); return; }
@@ -213,7 +360,9 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
       const taskRoute = path.pathname.match(/^\/api\/tasks\/([a-f0-9]{24})$/);
       if (taskRoute && req.method === 'GET') { json(res, 200, assistant.get(taskRoute[1])); return; }
       if (taskRoute && req.method === 'PATCH') {
-        const task = assistant.act(taskRoute[1], await body(req));
+        const input = await body(req);
+        const task = input && typeof input === 'object' && !Array.isArray(input) && (input as Record<string, unknown>).action === 'prepare'
+          ? await assistant.prepareWithKnowledge(taskRoute[1], input, brain) : assistant.act(taskRoute[1], input);
         try { assistant.exportBrief(); } catch { assistant.lastError = '任务已保存，今日简报暂未导出'; }
         json(res, 200, task); return;
       }
@@ -248,12 +397,44 @@ export function createHub(cfg: Config, options: { writeClipboard?: ClipboardWrit
       else if (error instanceof Error && 'status' in error && error.status === 413) json(res, 413, { error: '请求超过 20 MiB' });
       else json(res, 500, { error: '接收失败，手机应保留原记录并重试' });
     }
-  });
+  };
+  const handle = (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    incoming.set(req, res);
+    return requests.track(handleRequest(req, res).finally(() => { incoming.delete(req); }));
+  };
+  const server = createServer((req, res) => { void handle(req, res); });
   server.requestTimeout = 30_000;
-  server.on('close', () => { processor.stop(); clipboard.stop(); reminders.stop(); work.stop(); external.stop(); cryptoAgent.stop(); mobile.stop(); });
+  const start = (): void => {
+    if (stopped) throw new Error('已停止的个人总控不能重新启动');
+    if (started) return;
+    started = true;
+    reminders.start(); work.start(); external.start(); cryptoAgent.start();
+  };
+  const dispose = (): Promise<void> => {
+    if (disposal) return disposal;
+    stopped = true;
+    const errors: unknown[] = [];
+    for (const stop of [() => processor.stop(), () => clipboard.stop(), () => reminders.stop(), () => work.stop(),
+      () => external.stop(), () => cryptoAgent.stop(), () => mobile.stop()]) {
+      try { stop(); } catch (error) { errors.push(error); }
+    }
+    for (const [req, res] of incoming) { res.destroy(); if (!req.complete) req.destroy(); }
+    const listener = server.listening ? new Promise<void>((resolveClose, rejectClose) => {
+      server.close(error => error ? rejectClose(error) : resolveClose());
+      server.closeAllConnections();
+    }) : Promise.resolve();
+    disposal = (async () => {
+      const settled = await Promise.allSettled([listener, processor.dispose(), clipboard.dispose(), reminders.dispose(), work.dispose(), external.dispose(), cryptoAgent.dispose(), brain.dispose()]);
+      await requests.idle();
+      for (const result of settled) if (result.status === 'rejected') errors.push(result.reason);
+      if (errors.length) throw new AggregateError(errors, '个人总控停止时部分状态未能保存');
+    })();
+    return disposal;
+  };
+  server.on('close', () => { void dispose(); });
   assistant.reconcile();
   assistant.exportBrief();
-  if (options.startScheduler !== false) { reminders.start(); work.start(); external.start(); server.once('listening',()=>cryptoAgent.start()); }
+  if (options.startScheduler !== false) server.once('listening', start);
   processor.recover();
-  return { server, store, assistant, reminders, work, external, cryptoAgent, mobile, mobileAdminToken };
+  return { handle, receive, start, stop: dispose, dispose, server, store, assistant, reminders, work, external, cryptoAgent, brain, mobile, mobileAdminToken };
 }

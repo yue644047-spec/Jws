@@ -28,7 +28,7 @@ test('动态权重随消息衰减、价格消化和市场阶段变化，不被�
   assert.notEqual(dynamicWeights(f,'ETH',r).weights.news,fresh.weights.news,'各币结构不同，不能复制同一比例');
 });
 test('消息缺失、未来时间、过期或币种不相关时，不能靠major标签强行加权',()=>{
-  for(const update of [{at:now+1},{at:now-73*HOUR},{coins:['ZEC']}]){const r=report();Object.assign(r.evidence.find(e=>e.id==='war-news')!,update);assert.equal(dynamicWeights(factors(),'BTC',r).weights.news,0);}
+  for(const update of [{at:now+1},{at:now-169*HOUR},{coins:['ZEC']}]){const r=report();Object.assign(r.evidence.find(e=>e.id==='war-news')!,update);assert.equal(dynamicWeights(factors(),'BTC',r).weights.news,0);}
   const f=factors();f.news.impact='none';assert.equal(dynamicWeights(f,'BTC',report()).weights.news,0);
 });
 test('重大共同国际风险不能被无币种专属消息的理由排除；可评估后保留不确定方向',()=>{

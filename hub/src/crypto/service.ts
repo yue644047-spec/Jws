@@ -1,3 +1,4 @@
+import { Operations } from '../lifecycle.ts';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Config } from '../config.ts';
@@ -31,6 +32,7 @@ export function validateSettings(value:unknown):CryptoSettings {
   return{enabled:row.enabled,intervalMs:row.intervalMs,useModel:row.useModel,notify:row.notify,dailyLimit:row.dailyLimit};
 }
 export class CryptoService {
+  private operations = new Operations();
   private cfg:Config;private store:Store;private options:CryptoOptions;private clock:()=>number;private fetchText:NonNullable<CryptoOptions['fetchText']>;
   private root:string;private state:State;private timer?:ReturnType<typeof setInterval>;private deliveryTimer?:ReturnType<typeof setInterval>;
   private chineseArchive:ChineseArchive;
@@ -52,15 +54,23 @@ export class CryptoService {
     }else this.state={version:1,settings:{...DEFAULT_CRYPTO},run:null,latest:null,reports:[],news:[],processedNews:[],alerts:[],forecasts:[],reviews:[],lastNotifyAt:0,noticeDay:'',noticeCount:0};
     this.intelligence=new GlobalIntelligence(this.root,this.clock,this.fetchText,alert=>this.earlyAlert(alert));this.exportDaily();
   }
+  private reportFailure(error:unknown){if(!this.state.run)return;this.state.run.status='failed';this.state.run.error='后台检查未完成：'+(error instanceof Error?error.message.slice(0,500):'处理失败');this.state.run.finishedAt=this.clock();try{this.save();}catch(saveError){this.state.run.error+='；失败状态保存未完成：'+(saveError instanceof Error?saveError.message.slice(0,200):'写入失败');}}
   private save(){atomicWrite(join(this.root,'state.json'),JSON.stringify(this.state,null,2)+'\n');}
   start(){this.stopped=false;this.intelligence.resume();if(this.timer||!this.state.settings.enabled||this.cfg.demo)return;
     this.intelligence.start();
-    this.timer=setInterval(()=>{void this.check().catch(()=>{});},this.state.settings.intervalMs);this.timer.unref?.();
-    this.deliveryTimer=setInterval(()=>{void this.flushAlerts().catch(()=>{});},60_000);this.deliveryTimer.unref?.();
-    void this.check().catch(()=>{});
+    this.timer=setInterval(()=>{void this.check().catch(error=>this.reportFailure(error));},this.state.settings.intervalMs);this.timer.unref?.();
+    this.deliveryTimer=setInterval(()=>{void this.flushAlerts().catch(error=>this.reportFailure(error));},60_000);this.deliveryTimer.unref?.();
+    void this.check().catch(error=>this.reportFailure(error));
   }
   stop(){this.stopped=true;this.intelligence.stop();if(this.timer)clearInterval(this.timer);if(this.deliveryTimer)clearInterval(this.deliveryTimer);this.timer=undefined;this.deliveryTimer=undefined;
-    if(this.busy&&this.state.run){this.state.run.status='interrupted';this.state.run.error='运行已停止，上次完整报告保留';this.state.run.finishedAt=this.clock();this.save();}this.controller?.abort();}
+    this.controller?.abort();if(this.busy&&this.state.run){this.state.run.status='interrupted';this.state.run.error='运行已停止，上次完整报告保留';this.state.run.finishedAt=this.clock();this.save();}}
+  async dispose(): Promise<void> {
+    let stopError: unknown;
+    try { this.stop(); } catch (error) { stopError = error; }
+    await Promise.allSettled([this.intelligence.dispose(), ...(this.flight ? [this.flight] : [])]);
+    await this.operations.idle();
+    if (stopError) throw stopError;
+  }
   settings(input:unknown){if(this.busy)throw new CryptoError(409,'本轮正在运行，完成后再修改设置');
     if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!Object.keys(DEFAULT_CRYPTO).includes(key)))throw new CryptoError(400,'包含未知的币圈设置');
     const settings=validateSettings({...this.state.settings,...input});this.state.settings=settings;this.save();this.stop();this.start();return settings;
@@ -88,7 +98,7 @@ export class CryptoService {
     const now=this.clock();this.state.alerts.unshift({id,reportId:this.state.latest,at:now,expiresAt:now+DAY,title:item.title,reason:item.text,evidenceIds:[],itemId:item.id,readAt:null,delivery:'pending',attempts:0,lastAttemptAt:null,sentAt:null,error:''});
     this.state.alerts=this.state.alerts.slice(0,500);this.save();await this.flushAlerts();
   }
-  requestCheck(){if(!this.busy&&!this.stopped)void this.check(true).catch(()=>{});return this.state.run;}
+  requestCheck(){if(!this.busy&&!this.stopped)void this.check(true).catch(error=>this.reportFailure(error));return this.state.run;}
   async checkIntelligence(force=false){await this.intelligence.check(force);}
   private async earlyAlert(a:EarlyAlert){if(this.stopped)return;const id=hash('early:'+a.key);if(this.state.alerts.some(row=>row.id===id))return;
     if(a.phase==='ahead-1h')for(const old of this.state.alerts)if(old.eventId===a.eventId&&old.phase==='ahead-24h'&&['pending','failed'].includes(old.delivery)){old.delivery='expired';old.error='已由更临近的1小时提醒替代';}
@@ -101,8 +111,9 @@ export class CryptoService {
   }
   private async run(forceModel:boolean){this.busy=true;const now=this.clock();this.controller=new AbortController();const signal=this.controller.signal;
     const deadline=setTimeout(()=>this.controller?.abort(),480_000);deadline.unref?.();
-    this.state.run={id:hash('run-'+now),startedAt:now,finishedAt:null,status:'running',stages:[],error:''};this.save();
+    this.state.run={id:hash('run-'+now),startedAt:now,finishedAt:null,status:'running',stages:[],error:''};
     try {
+      this.save();
       this.stage('国际事件','running','独立快讯与官方日历检查；风险初报不等待模型研判');
       await this.intelligence.check(forceModel);if(signal.aborted)return;
       this.stage('国际事件',this.intelligence.snapshot().error?'degraded':'done','每5分钟扫描国际与政策来源，日程提前提醒；消息初报不等于事实核验');
@@ -207,12 +218,13 @@ export class CryptoService {
       add('news:'+row.id,'重要事件待关注：'+(row.chinese?.title||'新资讯待中文转写').slice(0,55),row.publishers.join('、')+'发布；需结合原文和预期判断影响，不能仅按标题判断涨跌\n'+(row.chinese?.excerpt||'中文转写未完成，请查看原文')+'\n'+row.url,[row.id]);
     this.state.alerts=this.state.alerts.slice(0,500);
   }
-  async flushAlerts(){if(this.delivering||this.stopped)return;this.delivering=true;
+  flushAlerts(): Promise<void> { return this.operations.track(this.deliverAlerts()); }
+  private async deliverAlerts(){if(this.delivering||this.stopped)return;this.delivering=true;
     try{const now=this.clock(),day=dayKey(now,this.cfg.timeZone);if(this.state.noticeDay!==day){this.state.noticeDay=day;this.state.noticeCount=0;}
       const deliveryQueue=[...this.state.alerts].sort((a,b)=>Number(b.priority==='high')-Number(a.priority==='high')||b.at-a.at);
       for(const alert of deliveryQueue){
         if(alert.eventId?.startsWith('calendar:')&&['pending','failed'].includes(alert.delivery)){const current=this.intelligence.snapshot().calendar.find(e=>'calendar:'+e.id===alert.eventId);if(!current||current.at!==alert.scheduledAt||now-current.observedAt>2*DAY){alert.delivery='expired';alert.error='官方日程已取消、变更或来源过期';this.save();}}
-        if(!alert.itemId){const ack=this.store.receive({kind:'notification',source:'crypto-agent',app:'币圈 Agent',device:'desktop-crypto',clientId:alert.id,title:alert.title,text:alert.reason+'\n报告：'+alert.reportId,createdAt:alert.at});alert.itemId=ack.ack.id;this.save();}
+        if(!alert.itemId){const existingId=this.store.findByReceipt('desktop-crypto',alert.id);if(existingId){alert.itemId=existingId;this.save();}else{const ack=this.store.receive({kind:'notification',source:'crypto-agent',app:'币圈 Agent',device:'desktop-crypto',clientId:alert.id,title:alert.title,text:alert.reason+'\n报告：'+alert.reportId,createdAt:alert.at});alert.itemId=ack.ack.id;this.save();}}
         if(alert.expiresAt<now&&['pending','failed'].includes(alert.delivery)){alert.delivery='expired';this.save();continue;}
         const phoneReady=!!this.options.mobile&&(this.options.mobileEligible?.(alert.at)??false),desktopReady=this.cfg.desktopReminders&&!!this.options.notify;
         if(!this.state.settings.notify||(!desktopReady&&!phoneReady)||!['pending','failed'].includes(alert.delivery)||alert.attempts>=3||alert.readAt||isQuiet(now,this.cfg.timeZone,this.cfg.quietHours)||this.state.noticeCount>=this.state.settings.dailyLimit||now-this.state.lastNotifyAt<600_000||(alert.lastAttemptAt!==null&&now-alert.lastAttemptAt<300_000))continue;

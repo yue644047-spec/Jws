@@ -1,6 +1,7 @@
 import type { Item } from '../store.ts';
 import type { Preparation, Task } from './types.ts';
 import { displayTime } from './time.ts';
+import { matchingExcerpt } from '../brain/rag.ts';
 
 const ignored = new Set(['今天', '明天', '需要', '准备', '整理', '项目', '给', '我', '你', '的', '了', '是', '在', '发', '发送', '完成', '任务', '资料']);
 function words(text: string): string[] {
@@ -9,18 +10,19 @@ function words(text: string): string[] {
     .map(part => part.segment.toLowerCase()))];
 }
 export function prepareContext(task: Task, items: Item[], now: number, timeZone: string): Preparation {
-  const terms = words([task.title, task.person, task.project].filter(Boolean).join(' '));
+  const terms = words([task.title, task.person, task.project, task.followUp?.waitingFor, task.followUp?.waitingOn].filter(Boolean).join(' '));
   const own = new Set(task.evidence.map(source => source.itemId));
   const related = items.filter(item => !own.has(item.id) && !item.signals?.sensitive && !item.image).map(item => {
     const content = [item.title, item.text, item.ai?.summary].join('\n').toLowerCase();
     const matched = terms.filter(term => content.includes(term));
-    const personMatch = Boolean(task.person && content.includes(task.person.toLowerCase()));
+    const person = task.followUp?.waitingFor ?? task.person;
+    const personMatch = Boolean(person && content.includes(person.toLowerCase()));
     const projectMatch = Boolean(task.project && content.includes(task.project.toLowerCase()));
-    const explanations = [...new Set([...matched, ...(personMatch ? [task.person!] : []), ...(projectMatch ? [task.project!] : [])])];
+    const explanations = [...new Set([...matched, ...(personMatch ? [person!] : []), ...(projectMatch ? [task.project!] : [])])];
     return { item, matched: explanations, score: matched.length + (personMatch ? 3 : 0) + (projectMatch ? 4 : 0) };
   }).filter(entry => entry.score >= 2).sort((a, b) => b.score - a.score || b.item.receivedAt - a.item.receivedAt).slice(0, 5);
   const materials = related.map(({ item, matched }) => ({ itemId: item.id,
-    title: (item.ai?.title || item.title || item.text.split('\n')[0]).slice(0, 100), excerpt: item.text.slice(0, 500),
+    title: (item.ai?.title || item.title || item.text.split('\n')[0]).slice(0, 100), excerpt: matchingExcerpt(item.text, [task.title, task.person, task.project, task.followUp?.waitingFor, task.followUp?.waitingOn].filter(Boolean).join(' '), 500),
     reason: '关联到：' + matched.slice(0, 4).join('、') }));
   const greeting = task.person ? task.person + '，' : '';
   const deadline = task.dueAt !== null && task.dueAt > now ? displayTime(task.dueAt, timeZone) : null;

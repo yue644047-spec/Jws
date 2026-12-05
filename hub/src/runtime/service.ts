@@ -70,6 +70,8 @@ export class WorkService {
     this.scheduler.stop();
   }
 
+  async dispose(): Promise<void> { await this.scheduler.dispose(); }
+
   /** 交办：一条文本，或指定一条已采集来源。 */
   submit(input: { text?: string; itemId?: string }): WorkTask {
     const text = typeof input.text === 'string' ? input.text.trim() : '';

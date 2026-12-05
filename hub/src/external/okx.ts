@@ -1,3 +1,4 @@
+import { Operations } from '../lifecycle.ts';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from '../atomic.ts';
@@ -38,7 +39,7 @@ export type OkxMonitorOptions = {
   /** 事件写入收集箱后回调，交给事项提取和模型分类。 */
   onItem?: (itemId: string) => void;
   clock?: () => number;
-  fetchJson?: (url: string) => Promise<unknown>;
+  fetchJson?: (url: string, signal?: AbortSignal) => Promise<unknown>;
   quietHours?: number[];
   timeZone?: string;
 };
@@ -117,16 +118,18 @@ export function parseTicker(raw: unknown, symbol: string): OkxQuote {
   };
 }
 
-async function defaultFetchJson(url: string): Promise<unknown> {
-  return JSON.parse(await fetchText(url));
+async function defaultFetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  return JSON.parse(await fetchText(url, signal));
 }
 
 export class OkxMonitor {
+  private operations = new Operations();
+  private cancellation = new AbortController();
   private config: ExternalConfig;
   private store: Store;
   private options: OkxMonitorOptions;
   private clock: () => number;
-  private fetchJson: (url: string) => Promise<unknown>;
+  private fetchJson: (url: string, signal?: AbortSignal) => Promise<unknown>;
   private quietHours: number[];
   private timeZone: string;
   private root: string;
@@ -172,6 +175,7 @@ export class OkxMonitor {
   start(): void {
     if (!this.config.enabled || this.running) return;
     this.stopped = false;
+    this.cancellation = new AbortController();
     this.running = true;
     void this.tick();
     this.timer = setInterval(() => { void this.tick(); }, this.config.intervalMs);
@@ -180,20 +184,24 @@ export class OkxMonitor {
 
   stop(): void {
     this.stopped = true;
+    this.cancellation.abort();
     this.running = false;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
 
+  async dispose(): Promise<void> { this.stop(); await this.operations.idle(); }
+
   /** 抓一轮行情；顺序请求，失败只影响当前标的。 */
-  async tick(now = this.clock()): Promise<void> {
+  tick(now = this.clock()): Promise<void> { return this.operations.track(this.run(now)); }
+  private async run(now: number): Promise<void> {
     if (this.busy || this.stopped) return;
     this.busy = true;
     try {
       let lastError = '';
       for (const symbol of this.config.symbols) {
         try {
-          const raw = await this.fetchJson(OKX_TICKER + encodeURIComponent(symbol));
+          const raw = await this.fetchJson(OKX_TICKER + encodeURIComponent(symbol), this.cancellation.signal);
           if (this.stopped) return;
           const quote = parseTicker(raw, symbol);
           this.state.prices[symbol] = quote;
@@ -275,7 +283,7 @@ export class OkxMonitor {
     if (isQuiet(now, this.timeZone, this.quietHours)) return;
     this.state.lastNotifyAt = now;
     try {
-      void this.options.notify({ title: 'Jws · ' + event.title, text: event.text }).catch(() => {
+      void this.operations.track(this.options.notify({ title: 'Jws · ' + event.title, text: event.text })).catch(() => {
         if (this.stopped) return;
         this.state.lastError = '桌面提醒失败';
         this.state.lastErrorAt = this.clock();

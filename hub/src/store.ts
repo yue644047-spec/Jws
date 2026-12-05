@@ -162,6 +162,9 @@ export class Store {
   }
 
   get(id: string): Item | undefined { return this.items.get(id); }
+  findByReceipt(device: string, clientId: string): string | undefined {
+    return this.receipts.get(receiptKey(device, clientId))?.itemId;
+  }
   update(id: string, patch: Partial<Pick<Item, 'status' | 'ai' | 'error'>>): Item | undefined {
     const item = this.items.get(id);
     if (!item) return undefined;
