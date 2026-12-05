@@ -1,8 +1,18 @@
 {
   "name": "jws-personal-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "以本机 DeepSeek Harness 为内核的个人桌面工作台",
+  "description": "Jws Studio 个人桌面工作台（独立运行，内置币圈研究、收集箱、事项与研发协作）",
   "main": "main.cjs",
-  "scripts": { "test": "node --test test/*.test.mjs", "start": "powershell -NoProfile -File ../Start-Workbench.ps1" }
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "powershell -NoProfile -File ../Start-Workbench.ps1"
+  },
+  "dependencies": {
+    "mammoth": "1.13.0",
+    "pdfjs-dist": "6.3.289"
+  },
+  "devDependencies": {
+    "electron": "44.11.5"
+  }
 }
