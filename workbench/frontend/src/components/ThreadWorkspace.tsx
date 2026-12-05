@@ -12,6 +12,8 @@ import type {
 import type { InspectorTab } from './DiffInspector';
 import { MarkdownView } from './MarkdownView';
 import { ExecutionDetails } from './ExecutionDetails';
+import { AgentInteractionPanel } from './AgentInteractionPanel';
+import '../styles/plugins.css';
 import { WorkbenchIcon } from './AppNavigation';
 import { stagePresentationStatus, threadPresentation } from '../threadPresentation';
 
@@ -120,8 +122,11 @@ export function ThreadWorkspace({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [thread?.id, thread?.messages.length, thread?.stages.map(s => s.status + (s.liveText ?? '')).join('|')]);
+    if (!el) return;
+    const question = thread?.question?.status === 'pending' ? el.querySelector<HTMLElement>('.agent-question') : null;
+    if (question) el.scrollTop += question.getBoundingClientRect().top - el.getBoundingClientRect().top - 12;
+    else el.scrollTop = el.scrollHeight;
+  }, [thread?.id, thread?.messages.length, thread?.question?.id, thread?.question?.status, thread?.stages.map(s => s.status + (s.liveText ?? '')).join('|')]);
 
   const hasRunningStage = thread?.status === 'running' && thread.stages.some(s => s.status === 'running');
   useEffect(() => {
@@ -660,6 +665,8 @@ export function ThreadWorkspace({
             );
           })
         )}
+
+        <AgentInteractionPanel thread={thread} onThreadUpdated={onThreadUpdated} />
 
         {runningStage && (
           <div className="msg-card live-work-card">

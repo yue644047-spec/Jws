@@ -1,3 +1,5 @@
+import type { AgentPlan, AgentQuestion } from '../shared/plugins.ts';
+
 export type ThreadMode = 'pipeline' | 'major' | 'chat' | 'autopilot';
 
 export type ThreadStatus =
@@ -106,6 +108,8 @@ export interface ThreadContextSummary {
 
 export interface PipelineThread {
   id: string;
+  question?: AgentQuestion;
+  agentPlan?: AgentPlan;
   workItem?: { id: string; requirementVersion: number; generation: number; inputHashes?: Record<string, string> };
   projectId?: string;
   parentId?: string | null;

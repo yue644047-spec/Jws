@@ -3,6 +3,7 @@ import type { StudioConfig } from './config.ts';
 import { runStandaloneDeepSeekAgent, type AgentStreamEvent } from './deepseek-agent.ts';
 import { resolveAntigravityExecutable, resolveCodexExecutable, resolveDeepSeekCredentials } from './executables.ts';
 import type { TrafficGuard } from './traffic.ts';
+import type { AgentToolRegistry } from './agent-tools.ts';
 
 export type { AgentStreamEvent };
 
@@ -13,6 +14,7 @@ export interface DeepSeekRunRequest {
   model?: string;
   maxSteps?: number;
   disableTools?: boolean;
+  toolRegistry?: AgentToolRegistry;
   systemPrompt?: string;
   threadId?: string;
   projectId?: string;
@@ -378,6 +380,7 @@ export function createPipelineRunners(config: StudioConfig, traffic?: TrafficGua
         timeoutMs: config.commandTimeoutMs,
         maxSteps: request.maxSteps,
         disableTools: request.disableTools,
+        toolRegistry: request.toolRegistry,
         systemPrompt: request.systemPrompt,
         signal: request.signal,
         onEvent: request.onEvent,

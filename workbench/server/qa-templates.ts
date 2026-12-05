@@ -102,7 +102,7 @@ export class QaTemplateService {
 
   update(id: string, raw: unknown): QaTemplateSnapshot {
     const target = this.templates.find(item => item.id === id);
-    if (!target) fail('模板不存在', 404);
+    if (!target) throw new QaTemplateError(404, '模板不存在');
     const input = normalizeInput(raw);
     Object.assign(target, input, { updatedAt: this.now() });
     if (!input.tag) delete target.tag;

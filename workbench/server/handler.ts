@@ -21,6 +21,7 @@ import type { StudioService } from './studio.ts';
 import { LiveInteractionError, type LiveInteractionService } from './live-interaction.ts';
 import { AgentDocsError, type AgentDocsService } from './agent-docs.ts';
 import { QaTemplateError, type QaTemplateService } from './qa-templates.ts';
+import { AgentPluginError } from './agent-plugins.ts';
 import type { LiveWorkspaceMonitor } from './watcher.ts';
 import type { HmrEvent, ThreadMode } from './types.ts';
 import {
@@ -332,6 +333,21 @@ export function createStudioApiHandler(options: StudioRouterOptions) {
           traffic: studio.getTrafficSummary(),
           hmr: monitor.getHmrHistory(),
         });
+        return true;
+      }
+
+      if (pathname === '/api/studio/plugins') {
+        if (req.method === 'GET') { json(res, 200, studio.plugins.snapshot()); return true; }
+        if (req.method === 'POST') { json(res, 201, studio.plugins.create(await readJsonBody(req))); return true; }
+      }
+      const pluginMatch = /^\/api\/studio\/plugins\/([a-z][a-z\d_]{1,39})$/u.exec(pathname);
+      if (pluginMatch?.[1]) {
+        if (req.method === 'PATCH') { json(res, 200, studio.plugins.setEnabled(pluginMatch[1], (await readJsonBody(req)).enabled)); return true; }
+        if (req.method === 'DELETE') { json(res, 200, studio.plugins.remove(pluginMatch[1])); return true; }
+      }
+      const answerMatch = /^\/api\/studio\/threads\/([^/]+)\/questions\/([^/]+)\/answer$/u.exec(pathname);
+      if (answerMatch?.[1] && answerMatch[2] && req.method === 'POST') {
+        json(res, 200, studio.answerQuestion(answerMatch[1], answerMatch[2], await readJsonBody(req)));
         return true;
       }
 
@@ -770,7 +786,7 @@ export function createStudioApiHandler(options: StudioRouterOptions) {
       return true;
     } catch (error) {
       if (res.headersSent || res.destroyed) return true;
-      if (error instanceof StudioError || error instanceof ProjectManagerError || error instanceof ProjectCatalogError || error instanceof LiveInteractionError || error instanceof AgentDocsError || error instanceof QaTemplateError) {
+      if (error instanceof StudioError || error instanceof ProjectManagerError || error instanceof ProjectCatalogError || error instanceof LiveInteractionError || error instanceof AgentDocsError || error instanceof QaTemplateError || error instanceof AgentPluginError) {
         json(res, error.status, { error: error.message });
       } else {
         json(res, 500, { error: error instanceof Error ? error.message : '服务器处理失败' });

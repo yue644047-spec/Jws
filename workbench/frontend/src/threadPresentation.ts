@@ -5,6 +5,7 @@ export function stagePresentationStatus(stage: StageRecord, status: ThreadStatus
 }
 
 export function threadPresentation(thread: PipelineThread): { label: string; tone: string; description: string } {
+  if (thread.status === 'running' && thread.question?.status === 'pending') return { label: '等待回答', tone: 'waiting', description: 'Agent 已暂停后续执行，请在会话中提交回答' };
   switch (thread.status) {
     case 'running': return { label: '执行中', tone: 'running', description: thread.stages.find(stage => stage.status === 'running')?.title ?? '正在处理当前任务' };
     case 'waiting_human': return { label: '待确认', tone: 'waiting', description: thread.pauseReason || '任务已暂停，请确认后继续' };

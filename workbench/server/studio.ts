@@ -4,7 +4,9 @@ import { basename, join, resolve, sep } from 'node:path';
 import { createWorkspaceDirectory, isAllowedProjectPath } from './config.ts';
 import type { StudioConfig } from './config.ts';
 import { captureGitBaseline, collectWorkspaceDiff, commitAndPush, hashPaths, listChangedPaths } from './git.ts';
-import type { PipelineRunners } from './runners.ts';
+import type { DeepSeekRunRequest, DeepSeekRunOutput, PipelineRunners } from './runners.ts';
+import { AgentPluginFactory } from './agent-plugins.ts';
+import { AgentInteractionService } from './agent-interaction.ts';
 import { TrafficBudgetError, TrafficGuard, type TrafficBudgetConfig, type TrafficSummary } from './traffic.ts';
 import { DomainRegistry, type CommandRoutingPlan, type DomainPackSpec } from './domains/index.ts';
 import { DomainOrchestrator, type OrchestratedRun } from './orchestrator.ts';
@@ -342,7 +344,7 @@ function buildConversationDigestForSummary(thread: PipelineThread, maxChars = 18
     const perLimit = idx < 2 || idx >= usable.length - 4 ? 1800 : 600;
     const body = m.text.trim().slice(0, perLimit);
     for (const ev of m.toolEvents ?? []) {
-      if (ev.path && (ev.action === 'write' || ev.action === 'edit')) touched.add(ev.path);
+      if (ev.status !== 'error' && ev.path && (ev.action === 'write' || ev.action === 'edit')) touched.add(ev.path);
     }
     return `[#${idx + 1} ${who}]: ${body}`;
   });
@@ -440,6 +442,8 @@ export class StudioService {
   readonly workItems: ProjectWorkItemService;
   readonly milestones: ProjectMilestoneService;
   readonly projectTime: ProjectTimeService;
+  readonly plugins: AgentPluginFactory;
+  private readonly interactions: AgentInteractionService;
 
   constructor(
     config: StudioConfig,
@@ -466,6 +470,8 @@ export class StudioService {
       });
       this.brainUnavailableReason = null;
     }
+    this.plugins = new AgentPluginFactory(config, () => this.brain);
+    this.interactions = new AgentInteractionService(thread => this.emitThread(thread));
     this.domains = new DomainRegistry();
     this.tuner = new SelfTuner(config.hubDataDir, this.brain ?? undefined);
     this.orchestrator = new DomainOrchestrator(config.studioDataDir, this, this.domains);
@@ -478,7 +484,7 @@ export class StudioService {
     this.projectManager = new ProjectManagerService(config.studioDataDir, {
       projects: () => this.listStudioProjects(),
       threads: () => this.listThreads(),
-      model: request => this.runners.runDeepSeek(request),
+      model: request => this.runDeepSeek(request),
       catalog: () => readProjectCatalog(config.jwsRoot, config.projectsRoot),
       deliverySummary: projectId => this.workItems.summary(projectId),
       completionIssue: projectId => this.milestones.completionIssue(projectId),
@@ -498,6 +504,25 @@ export class StudioService {
     });
     this.milestones = new ProjectMilestoneService(config.studioDataDir, { projects: () => this.listStudioProjects(), workItems: projectId => this.workItems.list(projectId).items });
     this.projectTime = new ProjectTimeService(config.studioDataDir, { projects: () => this.listStudioProjects(), workItems: id => this.workItems.list(id).items, projectStatus: id => this.projectManager.profileFor(id).status });
+  }
+
+  private async runDeepSeek(request: DeepSeekRunRequest): Promise<DeepSeekRunOutput> {
+    const thread = request.threadId ? this.threads.get(request.threadId) : undefined;
+    return await this.runners.runDeepSeek({
+      ...request,
+      toolRegistry: this.plugins.registry({
+        cwd: request.cwd, signal: request.signal,
+        projectId: thread?.projectId ?? request.projectId, domainId: request.domainId,
+        ...(thread ? {
+          askUser: (input: Record<string, unknown>) => this.interactions.ask(thread, input, request.signal),
+          updatePlan: (input: Record<string, unknown>) => this.interactions.updatePlan(thread, input),
+        } : {}),
+      }),
+    });
+  }
+
+  answerQuestion(threadId: string, questionId: string, input: Record<string, unknown>): PipelineThread {
+    return this.interactions.answer(this.getThread(threadId), questionId, input);
   }
 
   private reopenProjectForWork(item: ProjectWorkItemView): ProjectWorkItemView {
@@ -725,6 +750,7 @@ export class StudioService {
         for (const art of rawThread.artifacts ?? []) {
           if ((art.stageId as string) === 'dsh_dev') art.stageId = 'deepseek_dev';
         }
+        if (rawThread.question?.status === 'pending') rawThread.question.status = 'interrupted';
         if (rawThread.status === 'running') {
           rawThread.status = 'cancelled';
           rawThread.lastError = '服务重启中断了本轮执行，可重新发送或发起返工。';
@@ -1094,6 +1120,7 @@ export class StudioService {
   cancelThread(id: string): PipelineThread {
     const thread = this.getThread(id);
     const controller = this.activeControllers.get(id);
+    this.interactions.cancel(thread);
     if (controller) {
       controller.abort();
       this.activeControllers.delete(id);
@@ -1250,6 +1277,10 @@ export class StudioService {
     if (thread.status !== 'waiting_human' && thread.status !== 'needs_rework' && thread.status !== 'failed' && thread.status !== 'cancelled') {
       throw new StudioError(400, '当前线程不处于挂起、待返工或中断状态，无需恢复');
     }
+    if (thread.mode === 'chat') {
+      const pending = thread.question?.status === 'interrupted' ? '上次服务中断时尚未回答的问题：' + thread.question.question + '。请重新提出仍需确认的问题，等待我的回答后继续。' : '请核对当前工作区，从上次中断处继续完成任务。';
+      return this.sendMessage(thread.id, { text: extraInstruction.trim() || pending });
+    }
     this.beginWorkItemExecution(thread);
     const autoCfg = thread.autoAdvance ?? resolveAutoAdvance(thread.mode);
     if (thread.round >= autoCfg.maxAutoRounds && extendRounds > 0) {
@@ -1284,7 +1315,7 @@ export class StudioService {
       }
       thread.status = 'running';
       thread.updatedAt = Date.now();
-      const stages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode);
+      const stages = buildStages(thread.mode);
       for (const st of stages) {
         if (st.id === 'codex_plan' || st.id === 'deepseek_dev') {
           st.status = 'skipped';
@@ -1322,7 +1353,7 @@ export class StudioService {
       }
       thread.status = 'running';
       thread.updatedAt = Date.now();
-      thread.stages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode);
+      thread.stages = buildStages(thread.mode);
       this.emitThread(thread);
       const controller = new AbortController();
       this.activeControllers.set(thread.id, controller);
@@ -1397,7 +1428,7 @@ export class StudioService {
   private applyToolEvent(
     thread: PipelineThread,
     toolEvents: NonNullable<ThreadMessage['toolEvents']>,
-    ev: { kind: string; name?: string; path?: string; action?: 'write' | 'edit' | 'cmd'; text: string },
+    ev: { kind: string; name?: string; path?: string; action?: 'write' | 'edit' | 'cmd'; text: string; error?: boolean },
   ): void {
     if (ev.kind === 'tool_start') {
       toolEvents.push({
@@ -1411,12 +1442,13 @@ export class StudioService {
     } else if (ev.kind === 'tool_done') {
       const target = [...toolEvents].reverse().find(t => t.name === (ev.name ?? 'tool') && t.status === 'running');
       if (target) {
-        target.status = 'done';
+        target.status = ev.error ? 'error' : 'done';
+        target.detail = ev.text;
         if (ev.path) target.path = ev.path;
         if (ev.action) target.action = ev.action;
       }
       this.monitor.emit('thread', thread);
-      if (ev.path && (ev.action === 'write' || ev.action === 'edit')) {
+      if (!ev.error && ev.path && (ev.action === 'write' || ev.action === 'edit')) {
         this.emitWorkspaceFileChange(thread, ev.path, ev.action);
       }
     }
@@ -1470,8 +1502,9 @@ export class StudioService {
       digest,
     ].join('\n');
 
-    const out = await this.runners.runDeepSeek({
+    const out = await this.runDeepSeek({
       cwd: target.cwd,
+      threadId: target.id, projectId: target.projectId,
       prompt,
       model: target.model || opts?.fallbackModel || this.config.defaultModel,
       disableTools: true,
@@ -1582,8 +1615,9 @@ export class StudioService {
         `\n【用户输入】\n${text}`,
       ].filter(Boolean).join('\n');
 
-      const out = await this.runners.runDeepSeek({
+      const out = await this.runDeepSeek({
         cwd: thread.cwd,
+        threadId: thread.id, projectId: thread.projectId,
         prompt,
         history,
         model: thread.model,
@@ -1697,8 +1731,9 @@ export class StudioService {
       ].filter(Boolean).join('\n');
 
       let streamedPlan = '';
-      const planOut = await this.runners.runDeepSeek({
+      const planOut = await this.runDeepSeek({
         cwd: thread.cwd,
+        threadId: thread.id, projectId: thread.projectId,
         prompt: decomposePrompt,
         history,
         model: thread.model,
@@ -1819,8 +1854,9 @@ export class StudioService {
 
         let childStreamed = '';
         try {
-          const stepOut = await this.runners.runDeepSeek({
+          const stepOut = await this.runDeepSeek({
             cwd: child.cwd,
+            threadId: child.id, projectId: child.projectId,
             prompt: stepPrompt,
             model: thread.model,
             signal: controller.signal,
@@ -2235,7 +2271,7 @@ export class StudioService {
           }
         };
 
-        let devOut = await this.runners.runDeepSeek({
+        let devOut = await this.runDeepSeek({
           cwd: thread.cwd,
           prompt: devPrompt,
           history: currentHistory,
@@ -2261,7 +2297,7 @@ export class StudioService {
             `\n【上一轮阶段进展】\n${devOut.finalResponse.trim()}`,
             planText ? `\n【Codex 实施计划】\n${planText}` : '',
           ].filter(Boolean).join('\n');
-          devOut = await this.runners.runDeepSeek({
+          devOut = await this.runDeepSeek({
             cwd: thread.cwd,
             prompt: continuePrompt,
             history: currentHistory,

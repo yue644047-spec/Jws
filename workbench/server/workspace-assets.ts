@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { extname, join, posix, resolve, sep } from 'node:path';
+import { dirname, extname, join, posix, relative, resolve, sep } from 'node:path';
 import type { WorkspaceCatalog, WorkspaceCatalogItem, WorkspaceFileContent, WorkspaceFileEntry } from './types.ts';
 
 const SKIP_DIRS = new Set([
@@ -93,11 +93,15 @@ export function confineWorkspacePath(cwd: string, relPath = ''): { absPath: stri
   if (!comparePathPrefix(candidate, root)) {
     throw new Error('路径越界，仅允许访问当前项目内部文件');
   }
-  if (existsSync(candidate)) {
-    const realTarget = realpathSync(candidate);
-    if (!comparePathPrefix(realTarget, realRoot)) {
-      throw new Error('禁止通过符号链接访问工作区外部文件');
-    }
+  // New files must also stay inside the real workspace when a parent is a link.
+  let ancestor = candidate;
+  while (!existsSync(ancestor) && ancestor !== dirname(ancestor)) ancestor = dirname(ancestor);
+  const realTarget = realpathSync(ancestor);
+  if (!comparePathPrefix(realTarget, realRoot)) {
+    throw new Error('禁止通过符号链接访问工作区外部文件');
+  }
+  if (isSensitiveRelPath(relative(realRoot, realTarget).replaceAll('\\', '/'))) {
+    throw new Error('敏感配置、凭据与数据库文件受保护，禁止浏览');
   }
   return { absPath: candidate, relPath: rel };
 }

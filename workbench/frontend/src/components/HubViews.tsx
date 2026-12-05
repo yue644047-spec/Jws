@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { hubApi, studioApi } from '../api';
 import { CollectedSourceButton, KnowledgeReferences } from './KnowledgeReferences';
+import { PluginManagerPanel } from './PluginManagerPanel';
 import type {
   HubAssistantOverview,
   HubItem,
@@ -1252,6 +1253,7 @@ export function SettingsView({
       </div>
 
       <div className="settings-grid">
+        <PluginManagerPanel />
         <div className="card-panel">
           <h3>协作引擎就绪检查</h3>
           {tools.map(t => (

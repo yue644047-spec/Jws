@@ -1,5 +1,6 @@
 import type { ProjectAgentRun, ProjectCatalogSyncResult, ProjectManagerOverview, ProjectProfile, ProjectWorkItemsOverview, ProjectWorkItemView, ProjectWorkPlanPreview, ProjectWorkPlanImportResult, ProjectMilestonesOverview, ProjectMilestoneView, ProjectTimeOverview, ProjectTimeEntry, ProjectTimeTimer } from '../../shared/project-manager';
 import type { LiveAudienceState, LiveMessage, LiveSettings, LiveSnapshot } from '../../shared/live-interaction';
+import type { PluginSnapshot, PluginTemplate, QuestionAnswer } from '../../shared/plugins';
 import type {
   AttachedDocument,
   BootstrapResponse,
@@ -69,6 +70,11 @@ function writeJson<T>(url: string, body: unknown, method = 'POST'): Promise<T> {
 }
 
 export const studioApi = {
+  plugins: () => requestJson<PluginSnapshot>('/api/studio/plugins'),
+  createPlugin: (input: { id: string; name: string; description: string; template: PluginTemplate; path?: string; pattern?: string; script?: string }) => writeJson<PluginSnapshot>('/api/studio/plugins', input),
+  setPluginEnabled: (id: string, enabled: boolean) => writeJson<PluginSnapshot>(`/api/studio/plugins/${encodeURIComponent(id)}`, { enabled }, 'PATCH'),
+  removePlugin: (id: string) => requestJson<PluginSnapshot>(`/api/studio/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  answerQuestion: (threadId: string, questionId: string, answer: QuestionAnswer) => writeJson<PipelineThread>(`/api/studio/threads/${encodeURIComponent(threadId)}/questions/${encodeURIComponent(questionId)}/answer`, answer),
   liveState: () => requestJson<LiveSnapshot>('/api/studio/live/state'),
   livePulse: (speaking: boolean) => writeJson<LiveSnapshot>('/api/studio/live/pulse', { speaking }),
   liveAudience: () => requestJson<LiveAudienceState>('/api/studio/live/audience'),
