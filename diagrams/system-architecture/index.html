@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jws 系统总体架构 v4 · 三层同心放射图（核心 → 内核智能体 → 外部智能体）</title>
+<style>
+  :root {
+    --bg:#f6f7f9; --panel:#ffffff; --panel-soft:#f2f4f7; --line:#e4e7ec; --line-soft:#eef0f4;
+    --ink:#111827; --ink-2:#374151; --muted:#606b7a;
+    --blue:#2563eb; --blue-soft:#eff6ff; --green:#15803d; --green-soft:#ecfdf3;
+    --amber:#966300; --amber-soft:#fffbeb; --red:#c91f2d; --red-soft:#fef2f2;
+    --core-bg:#0f172a; --core-ink:#f2f5f2; --core-muted:#94a3b8; --core-line:#334155;
+    --mid-bg:#f8fbff; --mid-stroke:#93c5fd;
+    --shadow:0 1px 2px rgba(15,23,42,.05),0 1px 1px rgba(15,23,42,.03);
+    color-scheme: light;
+  }
+  [data-theme="dark"] {
+    --bg:#0c0e13; --panel:#131720; --panel-soft:#1a1f2c; --line:#252c3b; --line-soft:#1d2230;
+    --ink:#f1f5f9; --ink-2:#cbd5e1; --muted:#94a3b8;
+    --blue:#60a5fa; --blue-soft:rgba(96,165,250,.14); --green:#4ade80; --green-soft:rgba(74,222,128,.13);
+    --amber:#fbbf24; --amber-soft:rgba(251,191,36,.14); --red:#f87171; --red-soft:rgba(248,113,113,.14);
+    --core-bg:#090d16; --core-ink:#f2f5f2; --core-muted:#94a3b8; --core-line:#334155;
+    --mid-bg:#111a2b; --mid-stroke:#3b82f6;
+    --shadow:0 1px 3px rgba(0,0,0,.35);
+    color-scheme: dark;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body {
+    background:var(--bg); color:var(--ink);
+    font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap { max-width:1580px; margin:0 auto; padding:20px 24px 44px; }
+  header.top { display:flex; align-items:flex-start; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
+  .title h1 { font-size:20px; font-weight:600; letter-spacing:-.01em; }
+  .title p { color:var(--muted); font-size:12.5px; margin-top:3px; }
+  .spacer { flex:1; }
+  .controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--panel); flex-wrap:wrap; }
+  .seg button {
+    border:0; background:transparent; color:var(--ink-2); font-size:12px;
+    padding:6px 10px; cursor:pointer; border-right:1px solid var(--line); white-space:nowrap;
+  }
+  .seg button:last-child { border-right:0; }
+  .seg button[aria-pressed="true"] { background:var(--blue-soft); color:var(--blue); font-weight:600; }
+  .seg button:hover:not([aria-pressed="true"]) { background:var(--panel-soft); }
+  .ghost {
+    border:1px solid var(--line); background:var(--panel); color:var(--ink-2);
+    border-radius:8px; padding:6px 11px; font-size:12px; cursor:pointer;
+  }
+  .ghost:hover { background:var(--panel-soft); }
+
+  .legend { display:flex; gap:16px; flex-wrap:wrap; align-items:center; font-size:12px; color:var(--muted); margin-bottom:12px; }
+  .legend span { display:inline-flex; align-items:center; gap:6px; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+  .dot.live { background:var(--green); }
+  .dot.proto { background:var(--blue); }
+  .dot.plan { background:var(--muted); }
+
+  .layout { display:grid; grid-template-columns:minmax(0,1fr) 364px; gap:18px; align-items:start; }
+  @media (max-width:1200px) { .layout { grid-template-columns:1fr; } }
+
+  .stage {
+    border:1px solid var(--line); border-radius:12px; background:var(--panel);
+    box-shadow:var(--shadow); overflow:hidden; padding:10px;
+  }
+  svg#arch-svg { width:100%; height:auto; display:block; user-select:none; }
+
+  .ext-group, .mid-node, .core-node, .agent-chip { transition:opacity .16s ease; }
+  .dim { opacity:.2; }
+
+  .ext-card { fill:var(--panel); stroke:var(--line); stroke-width:1.25; cursor:pointer; transition:stroke .14s; }
+  .ext-group:hover .ext-card, .ext-group.active .ext-card { stroke:var(--blue); }
+  .ext-head { fill:var(--panel-soft); }
+  .ext-tag { font-size:10.5px; font-weight:600; fill:var(--blue); font-family:ui-monospace,Consolas,monospace; }
+  .ext-title { font-size:12.5px; font-weight:600; fill:var(--ink); }
+
+  .mid-ring { fill:var(--mid-bg); stroke:var(--mid-stroke); stroke-width:1.35; stroke-dasharray:6 4; }
+  .mid-label { font-size:11px; font-weight:600; fill:var(--blue); }
+  .mid-box { fill:var(--panel); stroke:var(--line); stroke-width:1.15; cursor:pointer; transition:stroke .14s, fill .14s; }
+  .mid-node:hover .mid-box, .mid-node.selected .mid-box { fill:var(--blue-soft); stroke:var(--blue); stroke-width:1.6; }
+  .mid-name { font-size:11.5px; font-weight:600; fill:var(--ink); }
+  .mid-cap { font-size:9.6px; fill:var(--muted); }
+
+  .core-wrap { fill:var(--core-bg); stroke:var(--core-line); stroke-width:1.4; }
+  .core-head { font-size:10.5px; font-weight:600; fill:#93c5fd; }
+  .core-box { fill:rgba(255,255,255,.04); stroke:var(--core-line); stroke-width:1.1; cursor:pointer; transition:stroke .14s, fill .14s; }
+  .core-node:hover .core-box, .core-node.selected .core-box { stroke:var(--blue); fill:rgba(96,165,250,.14); stroke-width:1.6; }
+  .core-title { font-size:12.5px; font-weight:600; fill:var(--core-ink); }
+  .core-sub { font-size:9.8px; fill:var(--core-muted); }
+
+  .agent-chip { cursor:pointer; }
+  .agent-rect { fill:var(--panel-soft); stroke:var(--line); stroke-width:1; transition:stroke .14s, fill .14s; }
+  .agent-rect.plan { fill:var(--panel); stroke-dasharray:4 3; }
+  .agent-chip:hover .agent-rect, .agent-chip.selected .agent-rect { fill:var(--blue-soft); stroke:var(--blue); stroke-width:1.5; }
+  .agent-name { font-size:11.2px; font-weight:600; fill:var(--ink); }
+  .agent-cap { font-size:9.6px; fill:var(--muted); }
+
+  .spoke { fill:none; stroke:var(--blue); stroke-width:1.45; opacity:.42; transition:opacity .16s, stroke-width .16s; }
+  .spoke.hl { opacity:.95; stroke-width:2.2; }
+  .spoke.dim { opacity:.1; }
+  .spoke-guard { fill:none; stroke:var(--amber); stroke-width:1.4; stroke-dasharray:4 3; opacity:.55; transition:opacity .16s; }
+  .spoke-guard.hl { opacity:1; stroke-width:2.1; }
+  .spoke-guard.dim { opacity:.1; }
+
+  .info-box { fill:var(--panel-soft); stroke:var(--line); stroke-width:1; }
+  .info-h { font-size:11.5px; font-weight:600; fill:var(--ink); }
+  .info-t { font-size:10px; fill:var(--muted); }
+
+  .detail {
+    border:1px solid var(--line); border-radius:12px; background:var(--panel);
+    box-shadow:var(--shadow); padding:16px; position:sticky; top:18px;
+  }
+  .detail-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .detail h2 { font-size:15px; font-weight:600; }
+  .pill { font-size:11px; font-weight:600; border-radius:999px; padding:2px 8px; }
+  .pill.live { background:var(--green-soft); color:var(--green); }
+  .pill.proto { background:var(--blue-soft); color:var(--blue); }
+  .pill.plan { background:var(--panel-soft); color:var(--muted); border:1px solid var(--line); }
+  .pill.core { background:var(--amber-soft); color:var(--amber); }
+  .detail-desc { font-size:12.5px; color:var(--ink-2); margin-top:8px; }
+  .detail dl { margin-top:12px; display:grid; gap:10px; }
+  .detail dt { font-size:11px; color:var(--muted); font-weight:600; }
+  .detail dd { font-size:12.5px; color:var(--ink-2); }
+  .list { display:grid; gap:7px; margin-top:4px; }
+  .item {
+    border:1px solid var(--line); border-radius:8px; padding:8px 10px;
+    background:var(--panel-soft); cursor:pointer; transition:border-color .14s;
+  }
+  .item:hover { border-color:var(--blue); }
+  .item-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .item strong { font-size:12.2px; color:var(--ink); }
+  .item span { font-size:11.2px; color:var(--ink-2); display:block; margin-top:2px; }
+  .detail code {
+    font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px;
+    background:var(--panel-soft); border:1px solid var(--line-soft); border-radius:4px; padding:1px 5px;
+  }
+  .hint { font-size:11.5px; color:var(--muted); margin-top:14px; border-top:1px solid var(--line-soft); padding-top:10px; }
+  .foot { margin-top:14px; font-size:12px; color:var(--muted); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+  .foot a { color:var(--blue); text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="title">
+      <h1>Jws 系统总体架构 v4 · 三层同心放射模型</h1>
+      <p>圆心守住本机与手机数据主权，中圈由内部核心智能体管内务，外圈向外部世界发散 6 大类 17 个外部智能体。</p>
+    </div>
+    <div class="spacer"></div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="按层与外圈类别筛选" id="cat-filter">
+        <button type="button" data-cat="all" aria-pressed="true">全貌</button>
+        <button type="button" data-cat="core" aria-pressed="false">核心 + 内圈</button>
+        <button type="button" data-cat="e1" aria-pressed="false">E1 数据情报</button>
+        <button type="button" data-cat="e2" aria-pressed="false">E2 工程运维</button>
+        <button type="button" data-cat="e3" aria-pressed="false">E3 沟通直播</button>
+        <button type="button" data-cat="e4" aria-pressed="false">E4 生活事务</button>
+        <button type="button" data-cat="e5" aria-pressed="false">E5 资产插件</button>
+        <button type="button" data-cat="e6" aria-pressed="false">E6 安全守卫</button>
+      </div>
+      <div class="seg" role="group" aria-label="按实现状态筛选" id="status-filter">
+        <button type="button" data-st="all" aria-pressed="true">全部</button>
+        <button type="button" data-st="existing" aria-pressed="false">已落地/雏形</button>
+        <button type="button" data-st="plan" aria-pressed="false">规划扩展</button>
+      </div>
+      <button type="button" class="ghost" id="theme-toggle">深色</button>
+    </div>
+  </header>
+
+  <div class="legend">
+    <span><i class="dot live"></i> 已落地（实线）</span>
+    <span><i class="dot proto"></i> 已有雏形（实线）</span>
+    <span><i class="dot plan"></i> 规划扩展槽位（虚线）</span>
+    <span>· 点击任意节点查看它对接什么外部对象、提供什么能力与安全边界</span>
+  </div>
+
+  <div class="layout">
+    <div class="stage">
+      <svg id="arch-svg" viewBox="0 0 1240 872" role="img" aria-label="Jws 三层同心放射架构图">
+        <defs>
+          <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--blue)"/>
+          </marker>
+          <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--amber)"/>
+          </marker>
+        </defs>
+
+        <!-- 放射连线（中圈边界 -> 外圈 6 大类外部智能体） -->
+        <g id="spokes">
+          <path class="spoke" data-cat="e1" d="M 394 268 C 364 268, 364 138, 336 138" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+          <path class="spoke" data-cat="e2" d="M 394 378 C 364 378, 364 370, 336 370" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+          <path class="spoke" data-cat="e5" d="M 394 508 C 364 508, 364 562, 336 562" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+          <path class="spoke" data-cat="e3" d="M 846 268 C 876 268, 876 118, 904 118" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+          <path class="spoke" data-cat="e4" d="M 846 378 C 876 378, 876 330, 904 330" marker-start="url(#arr-blue)" marker-end="url(#arr-blue)"/>
+          <path class="spoke-guard" data-cat="e6" d="M 846 508 C 876 508, 876 542, 904 542" marker-start="url(#arr-amber)" marker-end="url(#arr-amber)"/>
+        </g>
+
+        <!-- 顶部中区：三层同心分工说明 -->
+        <g id="layer-guide">
+          <rect class="info-box" x="394" y="24" width="452" height="122" rx="12"/>
+          <text class="info-h" x="410" y="47">三层同心分工（从内到外，信任逐级递减）</text>
+          <text class="info-t" x="410" y="70">1. 圆心（本机 + 手机）：唯一存储 hub/data/**、本地规则、最终拍板权</text>
+          <text class="info-t" x="410" y="90">2. 中圈（内部核心智能体）：只管内务——统筹 / 知识大脑 / 项目 / 事项 / 治理</text>
+          <text class="info-t" x="410" y="110">3. 外圈（外部智能体）：向外对接数据、代码、平台与生活，不直写内核主库</text>
+          <text class="info-t" x="410" y="132">硬约束：外部进来先落盘消毒（I2） · 向外发信/推送/删改必经人拍板（I4/I5）</text>
+        </g>
+
+        <!-- 中圈：内部可信边界 + 6 个内部核心智能体 -->
+        <g id="inner-zone" data-cat="core">
+          <rect class="mid-ring" x="394" y="168" width="452" height="444" rx="18"/>
+          <text class="mid-label" x="410" y="190">中圈 · 内部核心智能体（内部可信区，不暴露公网）</text>
+
+          <!-- 上排 3 个内部核心智能体 -->
+          <g class="mid-node" data-node="mid-orch" data-status="live">
+            <rect class="mid-box" x="406" y="204" width="138" height="62" rx="8"/>
+            <circle cx="534" cy="216" r="3.5" fill="var(--green)"/>
+            <text class="mid-name" x="416" y="224">统筹与编排</text>
+            <text class="mid-cap" x="416" y="241">任务分诊 · 五角色统筹</text>
+            <text class="mid-cap" x="416" y="255">跨流依赖与断点续跑</text>
+          </g>
+          <g class="mid-node" data-node="mid-brain" data-status="live">
+            <rect class="mid-box" x="551" y="204" width="138" height="62" rx="8"/>
+            <circle cx="679" cy="216" r="3.5" fill="var(--green)"/>
+            <text class="mid-name" x="561" y="224">知识大脑</text>
+            <text class="mid-cap" x="561" y="241">单写者沉淀 · 带出处召回</text>
+            <text class="mid-cap" x="561" y="255">踩坑经验升格为规则</text>
+          </g>
+          <g class="mid-node" data-node="mid-pm" data-status="live">
+            <rect class="mid-box" x="696" y="204" width="138" height="62" rx="8"/>
+            <circle cx="824" cy="216" r="3.5" fill="var(--green)"/>
+            <text class="mid-name" x="706" y="224">项目管家</text>
+            <text class="mid-cap" x="706" y="241">多仓库台账 · 里程碑</text>
+            <text class="mid-cap" x="706" y="255">拆解派单与工时回收</text>
+          </g>
+
+          <!-- 圆心：本机 + 手机 -->
+          <rect class="core-wrap" x="454" y="290" width="332" height="196" rx="14"/>
+          <text class="core-head" x="470" y="311">圆心 · 主权内核（本机 + 手机）</text>
+
+          <g class="core-node" data-node="core-pc" data-status="live">
+            <rect class="core-box" x="468" y="322" width="304" height="70" rx="9"/>
+            <circle cx="760" cy="335" r="3.5" fill="var(--green)"/>
+            <text class="core-title" x="480" y="343">本机中心（Windows 常开主机）</text>
+            <text class="core-sub" x="480" y="361">桌面壳 + Workbench :随机 + Hub :7788</text>
+            <text class="core-sub" x="480" y="378">唯一存储 hub/data/**（13 目录）· 屏幕/剪贴板</text>
+          </g>
+
+          <g class="core-node" data-node="core-phone" data-status="proto">
+            <rect class="core-box" x="468" y="404" width="304" height="68" rx="9"/>
+            <circle cx="760" cy="417" r="3.5" fill="var(--blue)"/>
+            <text class="core-title" x="480" y="425">手机端（Android / 鸿蒙）</text>
+            <text class="core-sub" x="480" y="443">随身采集上报 → :7788（Bearer Token）</text>
+            <text class="core-sub" x="480" y="460">三态回执：通道接受 → 系统发布 → 已打开</text>
+          </g>
+
+          <!-- 下排 3 个内部核心智能体 -->
+          <g class="mid-node" data-node="mid-ops" data-status="live">
+            <rect class="mid-box" x="406" y="510" width="138" height="62" rx="8"/>
+            <circle cx="534" cy="522" r="3.5" fill="var(--green)"/>
+            <text class="mid-name" x="416" y="530">事项与日程</text>
+            <text class="mid-cap" x="416" y="547">待办推断 · 周期冲突</text>
+            <text class="mid-cap" x="416" y="561">手机分级提醒调度</text>
+          </g>
+          <g class="mid-node" data-node="mid-gov" data-status="proto">
+            <rect class="mid-box" x="551" y="510" width="138" height="62" rx="8"/>
+            <circle cx="679" cy="522" r="3.5" fill="var(--blue)"/>
+            <text class="mid-name" x="561" y="530">成本与策略治理</text>
+            <text class="mid-cap" x="561" y="547">TrafficGuard 预算熔断</text>
+            <text class="mid-cap" x="561" y="561">Tuner 策略版本与回滚</text>
+          </g>
+          <g class="mid-node" data-node="mid-gate" data-status="live">
+            <rect class="mid-box" x="696" y="510" width="138" height="62" rx="8"/>
+            <circle cx="824" cy="522" r="3.5" fill="var(--green)"/>
+            <text class="mid-name" x="706" y="530">人工审批闸门</text>
+            <text class="mid-cap" x="706" y="547">验收放行 · Git 推送</text>
+            <text class="mid-cap" x="706" y="561">对外动作二次确认</text>
+          </g>
+
+          <text class="info-t" x="410" y="598">工作流穿过三层：外圈采集/执行 ↔ 中圈整理/编排 ↔ 圆心存储/拍板</text>
+        </g>
+
+        <!-- ================= 左侧外圈：E1 / E2 / E5 ================= -->
+
+        <!-- E1 · 外部数据与情报采集类（4 个） -->
+        <g class="ext-group" data-cat="e1">
+          <rect class="ext-card" x="20" y="24" width="316" height="232" rx="12"/>
+          <path class="ext-head" d="M 32 25 H 324 A 11 11 0 0 1 335 36 V 58 H 21 V 36 A 11 11 0 0 1 32 25 Z"/>
+          <text class="ext-tag" x="34" y="46">E1</text>
+          <text class="ext-title" x="60" y="46">外部数据与情报采集智能体</text>
+
+          <g class="agent-chip" data-node="e1-market" data-cat="e1" data-status="proto">
+            <rect class="agent-rect" x="32" y="66" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="78" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="42" y="83">行情与金融数据采集</text>
+            <text class="agent-cap" x="42" y="98">OKX/宏观/链上证据 → 币圈中长周期研判与复盘</text>
+          </g>
+          <g class="agent-chip" data-node="e1-web" data-cat="e1" data-status="proto">
+            <rect class="agent-rect" x="32" y="112" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="124" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="42" y="129">公网内容与社媒采集</text>
+            <text class="agent-cap" x="42" y="144">网页/RSS/B站/YouTube 字幕/GitHub 抓取落盘</text>
+          </g>
+          <g class="agent-chip" data-node="e1-watch" data-cat="e1" data-status="plan">
+            <rect class="agent-rect plan" x="32" y="158" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="170" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="42" y="175">竞品与异动监控</text>
+            <text class="agent-cap" x="42" y="190">盯官网/日志/价格/公告，仅推送差异变化简报</text>
+          </g>
+          <g class="agent-chip" data-node="e1-radar" data-cat="e1" data-status="plan">
+            <rect class="agent-rect plan" x="32" y="204" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="216" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="42" y="221">学术与技术雷达</text>
+            <text class="agent-cap" x="42" y="236">按关注主题追踪 ArXiv/技术博客/文档更新</text>
+          </g>
+        </g>
+
+        <!-- E2 · 外部工程与云端运维类（3 个） -->
+        <g class="ext-group" data-cat="e2">
+          <rect class="ext-card" x="20" y="276" width="316" height="186" rx="12"/>
+          <path class="ext-head" d="M 32 277 H 324 A 11 11 0 0 1 335 288 V 310 H 21 V 288 A 11 11 0 0 1 32 277 Z"/>
+          <text class="ext-tag" x="34" y="298">E2</text>
+          <text class="ext-title" x="60" y="298">外部工程与云端运维智能体</text>
+
+          <g class="agent-chip" data-node="e2-coder" data-cat="e2" data-status="live">
+            <rect class="agent-rect" x="32" y="318" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="330" r="3.5" fill="var(--green)"/>
+            <text class="agent-name" x="42" y="335">外部模型与编码代理</text>
+            <text class="agent-cap" x="42" y="350">Codex 规划 · DeepSeek/Trae 开发 · Antigravity 验收</text>
+          </g>
+          <g class="agent-chip" data-node="e2-git" data-cat="e2" data-status="proto">
+            <rect class="agent-rect" x="32" y="364" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="376" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="42" y="381">Git 托管协作智能体</text>
+            <text class="agent-cap" x="42" y="396">PR/Issue 巡检 · CI 失败日志归因 · 推送归人点</text>
+          </g>
+          <g class="agent-chip" data-node="e2-ops" data-cat="e2" data-status="plan">
+            <rect class="agent-rect plan" x="32" y="410" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="422" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="42" y="427">服务与隧道运维巡检</text>
+            <text class="agent-cap" x="42" y="442">盯云主机/Docker/证书与公网 7788 连通告警</text>
+          </g>
+        </g>
+
+        <!-- E5 · 外部知识资产与生态扩展类（2 个） -->
+        <g class="ext-group" data-cat="e5">
+          <rect class="ext-card" x="20" y="482" width="316" height="142" rx="12"/>
+          <path class="ext-head" d="M 32 483 H 324 A 11 11 0 0 1 335 494 V 516 H 21 V 494 A 11 11 0 0 1 32 483 Z"/>
+          <text class="ext-tag" x="34" y="504">E5</text>
+          <text class="ext-title" x="60" y="504">外部资产与插件生态智能体</text>
+
+          <g class="agent-chip" data-node="e5-docs" data-cat="e5" data-status="proto">
+            <rect class="agent-rect" x="32" y="524" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="536" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="42" y="541">外部文档与云盘同步</text>
+            <text class="agent-cap" x="42" y="556">Notion/Obsidian/飞书/Office 抽纯文本进大脑</text>
+          </g>
+          <g class="agent-chip" data-node="e5-plugins" data-cat="e5" data-status="proto">
+            <rect class="agent-rect" x="32" y="570" width="292" height="40" rx="7"/>
+            <circle cx="313" cy="582" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="42" y="587">插件与技能市场发现</text>
+            <text class="agent-cap" x="42" y="602">MCP / Agent Skills / DSH 插件安全初筛与装配</text>
+          </g>
+        </g>
+
+        <!-- ================= 右侧外圈：E3 / E4 / E6 ================= -->
+
+        <!-- E3 · 外部沟通与内容互动类（3 个） -->
+        <g class="ext-group" data-cat="e3">
+          <rect class="ext-card" x="904" y="24" width="316" height="186" rx="12"/>
+          <path class="ext-head" d="M 916 25 H 1208 A 11 11 0 0 1 1219 36 V 58 H 905 V 36 A 11 11 0 0 1 916 25 Z"/>
+          <text class="ext-tag" x="918" y="46">E3</text>
+          <text class="ext-title" x="944" y="46">外部沟通与内容互动智能体</text>
+
+          <g class="agent-chip" data-node="e3-msg" data-cat="e3" data-status="plan">
+            <rect class="agent-rect plan" x="916" y="66" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="78" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="926" y="83">消息与邮件聚合草稿</text>
+            <text class="agent-cap" x="926" y="98">读邮箱/IM 通知提承诺，仅生成回复草稿等确认</text>
+          </g>
+          <g class="agent-chip" data-node="e3-live" data-cat="e3" data-status="proto">
+            <rect class="agent-rect" x="916" y="112" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="124" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="926" y="129">直播弹幕与实况导播</text>
+            <text class="agent-cap" x="926" y="144">过滤水贴提炼高价值提问卡 · 联动代码实况舞台</text>
+          </g>
+          <g class="agent-chip" data-node="e3-pub" data-cat="e3" data-status="plan">
+            <rect class="agent-rect plan" x="916" y="158" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="170" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="926" y="175">多平台内容分发草稿</text>
+            <text class="agent-cap" x="926" y="190">研发日志/复盘改写适配公众号/知乎/B站/X</text>
+          </g>
+        </g>
+
+        <!-- E4 · 外部生活与个人事务类（3 个） -->
+        <g class="ext-group" data-cat="e4">
+          <rect class="ext-card" x="904" y="230" width="316" height="186" rx="12"/>
+          <path class="ext-head" d="M 916 231 H 1208 A 11 11 0 0 1 1219 242 V 264 H 905 V 242 A 11 11 0 0 1 916 231 Z"/>
+          <text class="ext-tag" x="918" y="252">E4</text>
+          <text class="ext-title" x="944" y="252">外部生活与个人事务智能体</text>
+
+          <g class="agent-chip" data-node="e4-bill" data-cat="e4" data-status="proto">
+            <rect class="agent-rect" x="916" y="272" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="284" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="926" y="289">账单与财务对账智能体</text>
+            <text class="agent-cap" x="926" y="304">清洗微信/支付宝/发票流水 · 识别异常扣费</text>
+          </g>
+          <g class="agent-chip" data-node="e4-trip" data-cat="e4" data-status="plan">
+            <rect class="agent-rect plan" x="916" y="318" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="330" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="926" y="335">物流与行程追踪智能体</text>
+            <text class="agent-cap" x="926" y="350">追踪快递/机票高铁延误与天气，推手机强提醒</text>
+          </g>
+          <g class="agent-chip" data-node="e4-health" data-cat="e4" data-status="plan">
+            <rect class="agent-rect plan" x="916" y="364" width="292" height="40" rx="7"/>
+            <circle cx="1197" cy="376" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="926" y="381">健康与作息采集智能体</text>
+            <text class="agent-cap" x="926" y="396">汇总睡眠/步数，联动日程负荷提醒熬夜过劳</text>
+          </g>
+        </g>
+
+        <!-- E6 · 外部安全与边界守卫类（2 个） -->
+        <g class="ext-group" data-cat="e6">
+          <rect class="ext-card" x="904" y="436" width="316" height="188" rx="12"/>
+          <path class="ext-head" d="M 916 437 H 1208 A 11 11 0 0 1 1219 448 V 470 H 905 V 448 A 11 11 0 0 1 916 437 Z"/>
+          <text class="ext-tag" x="918" y="458">E6</text>
+          <text class="ext-title" x="944" y="458">外部安全与边界守卫智能体</text>
+
+          <g class="agent-chip" data-node="e6-sanitize" data-cat="e6" data-status="plan">
+            <rect class="agent-rect plan" x="916" y="482" width="292" height="58" rx="7"/>
+            <circle cx="1197" cy="495" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="926" y="502">外部输入消毒与防注入哨兵</text>
+            <text class="agent-cap" x="926" y="519">一切网页/邮件/弹幕/第三方插件文本入库前消毒</text>
+            <text class="agent-cap" x="926" y="533">降权不可信指令，防止 Prompt Injection 劫持本机</text>
+          </g>
+          <g class="agent-chip" data-node="e6-tunnel" data-cat="e6" data-status="proto">
+            <rect class="agent-rect" x="916" y="550" width="292" height="58" rx="7"/>
+            <circle cx="1197" cy="563" r="3.5" fill="var(--blue)"/>
+            <text class="agent-name" x="926" y="570">公网隧道与设备心跳哨兵</text>
+            <text class="agent-cap" x="926" y="587">盯手机常驻通道、Token 鉴权与 /api/identity 校验</text>
+            <text class="agent-cap" x="926" y="601">断网保留待发队列，恢复后自动补发核对回执</text>
+          </g>
+        </g>
+
+        <!-- 底部跨层总结卡：外圈如何安全接入核心 -->
+        <g id="bottom-bar">
+          <rect class="info-box" x="20" y="644" width="1200" height="114" rx="12"/>
+          <text class="info-h" x="38" y="666">外部智能体接入本机核心的四条统一协议</text>
+          <text class="info-t" x="38" y="688">1. 只读接入：外部数据（E1/E3/E4/E5）一律先经 E6 消毒并原文落盘到 hub/data/raw/，绝不直接改写内核状态或代码。</text>
+          <text class="info-t" x="38" y="707">2. 草稿先行：所有对外副作用（发邮件、多平台发布、Git 推送、删文件）只能生成草稿或待确认动作，由中圈「人工审批闸门」放行。</text>
+          <text class="info-t" x="38" y="726">3. 独立验收：外部编码代理（E2）改完代码不等于交付，必须经过独立验收闸门与测试证据校验（I5）。</text>
+          <text class="info-t" x="38" y="745">4. 可插拔扩展：虚线槽位均为规划中的外部智能体，未来统一通过插件工厂 / MCP / Hub 通道接入，不改圆心架构。</text>
+        </g>
+
+        <!-- 五项架构级演进升级带（v4 -> v5） -->
+        <g id="upgrade-bar">
+          <rect class="info-box" x="20" y="772" width="1200" height="84" rx="12"/>
+          <text class="info-h" x="38" y="794">演进升级带（v4 → v5 · 点击任意卡片查看代码落地切入点）</text>
+
+          <g class="agent-chip" data-node="up1-bus" data-status="plan">
+            <rect class="agent-rect plan" x="38" y="804" width="224" height="42" rx="7"/>
+            <circle cx="251" cy="816" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="48" y="821">UP1 事件总线与主动触发</text>
+            <text class="agent-cap" x="48" y="837">条件满足自动唤醒 · 有事才叫你</text>
+          </g>
+          <g class="agent-chip" data-node="up2-mem" data-status="plan">
+            <rect class="agent-rect plan" x="273" y="804" width="224" height="42" rx="7"/>
+            <circle cx="486" cy="816" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="283" y="821">UP2 三层记忆与夜间反思</text>
+            <text class="agent-cap" x="283" y="837">工作/情景/规则分层 · 次日 30s 确认</text>
+          </g>
+          <g class="agent-chip" data-node="up3-route" data-status="plan">
+            <rect class="agent-rect plan" x="508" y="804" width="224" height="42" rx="7"/>
+            <circle cx="721" cy="816" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="518" y="821">UP3 三级路由与本地小模型</text>
+            <text class="agent-cap" x="518" y="837">L0 脚本 / L1 本地 / L2 云端降本护隐私</text>
+          </g>
+          <g class="agent-chip" data-node="up4-eval" data-status="plan">
+            <rect class="agent-rect plan" x="743" y="804" width="224" height="42" rx="7"/>
+            <circle cx="956" cy="816" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="753" y="821">UP4 审批反哺 Tuner 进化</text>
+            <text class="agent-cap" x="753" y="837">打回记录成回归集 · 退化自动回滚</text>
+          </g>
+          <g class="agent-chip" data-node="up5-entry" data-status="plan">
+            <rect class="agent-rect plan" x="978" y="804" width="224" height="42" rx="7"/>
+            <circle cx="1191" cy="816" r="3.5" fill="var(--muted)"/>
+            <text class="agent-name" x="988" y="821">UP5 统一意图入口</text>
+            <text class="agent-cap" x="988" y="837">Alt+Space 悬浮框 + 手机语音直达</text>
+          </g>
+        </g>
+      </svg>
+    </div>
+
+    <aside class="detail" id="detail-panel" aria-live="polite"></aside>
+  </div>
+
+  <footer class="foot">
+    <span>对应架构正文：<a href="../../docs/system-design-v4.md">docs/system-design-v4.md</a> · 底层约束参考：<a href="../../docs/system-design-v3.md">docs/system-design-v3.md</a></span>
+    <span>离线单文件 · 30 个可交互节点（圆心 2 + 中圈 6 + 外圈 17 + 演进升级 5）</span>
+  </footer>
+</div>
+
+<script>
+const CATEGORIES = {
+  all: {
+    title: '三层同心放射架构 · 全貌',
+    badge: '25 个节点',
+    badgeClass: 'core',
+    desc: '圆心（本机 + 手机）守住唯一存储与拍板权；中圈 6 个内部核心智能体只管内务；外圈 6 大类 17 个外部智能体负责对接外部世界。',
+    boundary: '外部进来先落盘消毒（E6），出去必经人工审批闸门（中圈）；信任度从圆心向外逐级递减。',
+    items: [
+      { id: 'core-pc', name: '圆心 · 本机中心（Windows）', cap: '桌面壳 + Workbench + Hub + 唯一存储 hub/data/**' },
+      { id: 'core-phone', name: '圆心 · 手机端（Android/鸿蒙）', cap: '随身采集上报 + 提醒三态回执' },
+      { id: 'mid-orch', name: '中圈 · 6 个内部核心智能体', cap: '统筹编排 / 知识大脑 / 项目管家 / 事项日程 / 治理 / 审批闸门' },
+      { id: 'e1-market', name: '外圈 E1–E6 · 17 个外部智能体', cap: '数据情报、工程运维、沟通直播、生活事务、资产插件、安全守卫' }
+    ]
+  },
+  core: {
+    title: '圆心 + 中圈 · 内部可信区',
+    badge: '8 个节点',
+    badgeClass: 'live',
+    desc: '整个系统的主权领地，不直接暴露给公网。所有外部智能体只能通过受控接口向这里递交原文或草稿。',
+    boundary: '工作台只绑 127.0.0.1；Hub 绑 0.0.0.0:7788 但强校验 Bearer Token；每份数据仅一个写者（I1）。',
+    items: [
+      { id: 'core-pc', name: '本机中心（Windows 常开主机）', cap: '唯一计算与存储中心（hub/data/** 13 目录）' },
+      { id: 'core-phone', name: '手机端（Android / 鸿蒙）', cap: '随身采集 + 三态回执提醒终端' },
+      { id: 'mid-orch', name: '统筹与编排', cap: '任务分诊、五角色统筹与断点续跑' },
+      { id: 'mid-brain', name: '知识大脑', cap: '单写者沉淀、带出处召回、经验升格' },
+      { id: 'mid-pm', name: '项目管家', cap: '多仓库台账、里程碑与工时派单' },
+      { id: 'mid-ops', name: '事项与日程', cap: '待办推断、冲突检查、手机分级提醒' },
+      { id: 'mid-gov', name: '成本与策略治理', cap: 'TrafficGuard 预算熔断 + Tuner 策略回滚' },
+      { id: 'mid-gate', name: '人工审批闸门', cap: '验收放行、Git 推送、对外动作确认' }
+    ]
+  },
+  e1: {
+    title: 'E1 · 外部数据与情报采集智能体',
+    badge: '2 雏形 / 2 扩展',
+    badgeClass: 'proto',
+    desc: '把外部世界的价格、资讯、社媒、竞品与论文变化拉回本机，原文只读落盘后再交给中圈知识大脑与研判流程。',
+    boundary: '只读拉取外部公开/授权数据，进入本机前经 E6 防注入清洗，不触发任何外部写操作。',
+    items: [
+      { id: 'e1-market', name: '行情与金融数据采集', cap: 'OKX/宏观/链上证据，支撑币圈 3/7/30 天研判与复盘' },
+      { id: 'e1-web', name: '公网内容与社媒采集', cap: '网页/RSS/B站/YouTube 字幕/GitHub Trending 抓取落盘' },
+      { id: 'e1-watch', name: '竞品与异动监控', cap: '定时巡检官网、日志、价格与公告，只报变化点' },
+      { id: 'e1-radar', name: '学术与技术雷达', cap: '按关注领域每日筛选 ArXiv 与技术博客动态' }
+    ]
+  },
+  e2: {
+    title: 'E2 · 外部工程与云端运维智能体',
+    badge: '1 已落地 / 1 雏形 / 1 扩展',
+    badgeClass: 'live',
+    desc: '把代码规划、开发、验收、托管平台协作与云端运维巡检拆成专职外部代理，研发交付必须过独立闸门。',
+    boundary: '外部编码代理无权直接 Git Push 或上线；CI 归因与运维巡检默认只读，异常告警推手机。',
+    items: [
+      { id: 'e2-coder', name: '外部模型与编码代理', cap: 'Codex 规划 + DeepSeek/Trae 开发 + Antigravity 验收' },
+      { id: 'e2-git', name: 'Git 托管协作智能体', cap: 'PR/Issue 巡检、CI 失败日志归因、起草 Release Notes' },
+      { id: 'e2-ops', name: '服务与隧道运维巡检', cap: '盯云主机/Docker/证书到期与公网 7788 连通告警' }
+    ]
+  },
+  e3: {
+    title: 'E3 · 外部沟通与内容互动智能体',
+    badge: '1 雏形 / 2 扩展',
+    badgeClass: 'proto',
+    desc: '承接对外消息、直播弹幕与多平台内容发布，帮你省掉重复阅读和改写，但绝不替你直接对外发言。',
+    boundary: '所有对外发送与发布一律停留在「草稿待确认」，经中圈人工审批闸门点头才发出。',
+    items: [
+      { id: 'e3-msg', name: '消息与邮件聚合草稿', cap: '识别邮箱/IM 承诺与截止时间，转入事项并生成回复草稿' },
+      { id: 'e3-live', name: '直播弹幕与实况导播', cap: '过滤水贴提炼高价值问题成结构化卡片，联动代码实况舞台' },
+      { id: 'e3-pub', name: '多平台内容分发草稿', cap: '把研发日志与复盘改写适配公众号/知乎/B站/X' }
+    ]
+  },
+  e4: {
+    title: 'E4 · 外部生活与个人事务智能体',
+    badge: '1 雏形 / 2 扩展',
+    badgeClass: 'proto',
+    desc: '把个人 AI 助理从纯工作延伸到账单、物流、行程与健康作息，与中圈「事项与日程」深度联动。',
+    boundary: '敏感账单与健康数据仅存本机，不上传云端第三方；关键延误与过劳风险推手机强提醒。',
+    items: [
+      { id: 'e4-bill', name: '账单与财务对账智能体', cap: '清洗微信/支付宝/发票流水，识别异常扣费与订阅续费' },
+      { id: 'e4-trip', name: '物流与行程追踪智能体', cap: '跟踪快递单号、机票高铁延误与天气突变' },
+      { id: 'e4-health', name: '健康与作息采集智能体', cap: '汇总睡眠与步数，结合日程负荷提醒连续熬夜风险' }
+    ]
+  },
+  e5: {
+    title: 'E5 · 外部资产与插件生态智能体',
+    badge: '2 雏形',
+    badgeClass: 'proto',
+    desc: '打通你散落在各平台的文档笔记，并持续从外部生态发现新工具插件装配给内部智能体。',
+    boundary: '外部笔记只抽纯文本回灌 raw/；新插件必须经权限评估与人工启用。',
+    items: [
+      { id: 'e5-docs', name: '外部文档与云盘同步', cap: 'Notion/Obsidian/飞书/网盘/Office 抽文本进知识大脑' },
+      { id: 'e5-plugins', name: '插件与技能市场发现', cap: 'MCP / Agent Skills / DSH 插件安全初筛并注入工具箱' }
+    ]
+  },
+  e6: {
+    title: 'E6 · 外部安全与边界守卫智能体',
+    badge: '1 雏形 / 1 扩展',
+    badgeClass: 'core',
+    desc: '外圈的反向护城河：防止外部脏数据污染或劫持本机，并守护手机与公网隧道的可靠连通。',
+    boundary: '处于所有外圈输入与内圈之间，具备拦截、降权与断网补发职责。',
+    items: [
+      { id: 'e6-sanitize', name: '外部输入消毒与防注入哨兵', cap: '清洗网页/邮件/弹幕/第三方插件文本，防 Prompt Injection' },
+      { id: 'e6-tunnel', name: '公网隧道与设备心跳哨兵', cap: '盯手机通道、Token、/api/identity 与断网补发队列' }
+    ]
+  }
+};
+
+const NODES = {
+  'core-pc': { title: '本机中心（Windows 常开主机）', layer: '圆心 · 主权内核', status: 'live', target: '本地硬件、操作系统与本地仓库', provides: '承载桌面壳、Workbench（127.0.0.1:随机）、Hub（0.0.0.0:7788）、13 个本地数据目录与屏幕/剪贴板采集。', boundary: '工作台永不暴露公网；一份数据仅一个写者（I1）。', code: 'desktop/main.cjs · workbench/start.mjs · hub/src/server.ts', cat: 'core' },
+  'core-phone': { title: '手机端（Android / 鸿蒙）', layer: '圆心 · 随身终端', status: 'proto', target: '随身场景（分享、剪贴板、通知栏）', provides: '随时把碎片原文上报到本机 Hub；接收本机下发提醒并回传「通道接受 → 系统发布 → 已打开」三态回执。', boundary: '不存主知识库；经 Bearer Token 访问 7788，OPPO 真机与公网入口待实测验收。', code: 'android/ · mobile/ · hub/src/mobile/service.ts', cat: 'core' },
+  'mid-orch': { title: '统筹与编排智能体', layer: '中圈 · 内部核心智能体', status: 'live', target: '跨工作流与多角色任务', provides: '复杂度分诊、复合指令领域拆解（DomainOrchestrator）以及 Hub 五角色（统筹/工作/记忆/安排/执行）接力与断点续跑。', boundary: '受角色预算与调用次数限制，对外写操作一律转交人工审批。', code: 'workbench/server/orchestrator.ts · hub/src/runtime/*', cat: 'core' },
+  'mid-brain': { title: '知识大脑智能体', layer: '中圈 · 内部核心智能体', status: 'live', target: 'hub/data/brain/ 与 items/', provides: '统一沉淀采集原文、研判复盘与研发教训，提供带来源路径的检索召回并支持经验升格。', boundary: 'Hub 单写者（I1）；工作台仅复用实例或走 HTTP。', code: 'hub/src/brain/service.ts · rag.ts · workbench/server/brain-client.ts', cat: 'core' },
+  'mid-pm': { title: '项目管家智能体', layer: '中圈 · 内部核心智能体', status: 'live', target: '本地多代码仓库与项目台账', provides: '自动扫描仓库目录、维护目标/里程碑/工时台账、拆解工作项派发给研发流并回收进度。', boundary: '优先级调整与里程碑结项由人确认。', code: 'workbench/server/project-manager.ts · project-catalog.ts · project-time.ts', cat: 'core' },
+  'mid-ops': { title: '事项与日程智能体', layer: '中圈 · 内部核心智能体', status: 'live', target: 'hub/data/assistant/ 与手机提醒通道', provides: '从收集箱自动推断待办承诺与截止时间、检查日程冲突、计算周期重复并调度手机分级提醒。', boundary: '对外沟通草稿不自动发出；提醒状态严格拆分三态。', code: 'hub/src/assistant/* · hub/src/mobile/service.ts', cat: 'core' },
+  'mid-gov': { title: '成本与策略治理智能体', layer: '中圈 · 内部核心智能体', status: 'proto', target: '全部模型调用与智能体策略', provides: 'TrafficGuard 统计每线程/每域 Token 与费用并在超预算时熔断；Tuner 管理策略版本与回滚。', boundary: '超预算继续需人工批准；Tuner 自动回归门禁（Eval Gate）待建。', code: 'workbench/server/traffic.ts · tuner.ts', cat: 'core' },
+  'mid-gate': { title: '人工审批闸门', layer: '中圈 · 内部核心智能体', status: 'live', target: '所有对外副作用与关键里程碑', provides: '汇总待验收研发任务、待确认外发草稿、Git 推送与超预算请求，保证每个高风险动作由人拍板。', boundary: '落实 I4（对外必过手）与 I5（模型结论 ≠ 验收结论）。', code: 'workbench/server/studio.ts · hub/src/runtime/handlers.ts', cat: 'core' },
+
+  'e1-market': { title: '行情与金融数据采集智能体', layer: '外圈 · E1 数据情报', status: 'proto', target: 'OKX、美股/A股、宏观日历（CPI/FOMC）、链上数据', provides: '定时拉取价格日线、技术指标、宏观事件与仓位数据并固化证据链，驱动 3/7/30 天研判、反向复核与每日权重自学习。', boundary: '只读抓取，不直连实盘自动下单；缺失数据明确标缺失。', code: 'hub/src/external/okx.ts · hub/src/crypto/*', cat: 'e1' },
+  'e1-web': { title: '公网内容与社媒采集智能体', layer: '外圈 · E1 数据情报', status: 'proto', target: '网页、RSS、B站/YouTube 字幕、小红书、GitHub Trending', provides: '抓取公开正文与音视频字幕、去除页面噪音并落盘至 raw/ 与知识大脑。', boundary: '只读采集，不做点赞/发帖/评论等写操作；入库前经 E6 消毒。', code: 'workbench/server/public-web.ts · hub/src/processor.ts', cat: 'e1' },
+  'e1-watch': { title: '竞品与异动监控智能体', layer: '外圈 · E1 数据情报', status: 'plan', target: '指定官网、更新日志、价格页、招投标与官方公告', provides: '定期抓取并与历史快照做 Diff，只把真正发生变化的条目整理成简报推给核心。', boundary: '规划扩展槽位；纯只读巡检，降噪输出。', code: '规划槽位（未来接入 Hub 定时任务 / 插件）', cat: 'e1' },
+  'e1-radar': { title: '学术与技术雷达智能体', layer: '外圈 · E1 数据情报', status: 'plan', target: 'ArXiv、技术博客、框架 Release Notes、官方文档变更', provides: '按你关注的方向（Agent、游戏开发、量化等）每日筛选高价值更新并生成带出处摘要。', boundary: '规划扩展槽位；先落盘原文再做筛选。', code: '规划槽位（未来接入 W3 采集流）', cat: 'e1' },
+
+  'e2-coder': { title: '外部模型与编码代理', layer: '外圈 · E2 工程运维', status: 'live', target: 'Codex、DeepSeek、Trae、Antigravity 等外部模型/CLI', provides: '按角色分工执行仓库规划（Codex）、代码修改与测试自修（DeepSeek/Trae）、独立进程 Diff 验收（Antigravity）。', boundary: '开发结果只推到 awaiting_review，必须过独立验收与人工推送。', code: 'workbench/server/runners.ts · deepseek-agent.ts · trae-patch.ts', cat: 'e2' },
+  'e2-git': { title: 'Git 托管协作智能体', layer: '外圈 · E2 工程运维', status: 'proto', target: 'GitHub / GitLab（PR、Issue、Actions CI）', provides: '巡检 PR 评论与 Issue、拉取 CI 失败日志自动归因并起草 Release Notes；本地 Git 交付由人勾选触发。', boundary: '禁止模型自行 git push 或 merge PR，推送直调本地 git.ts 由人放行。', code: 'workbench/server/git.ts（托管平台巡检待扩展）', cat: 'e2' },
+  'e2-ops': { title: '服务与隧道运维巡检智能体', layer: '外圈 · E2 工程运维', status: 'plan', target: '云服务器、Docker 容器、HTTPS 证书、花生壳公网入口', provides: '巡检服务存活、磁盘/内存、证书到期与公网 7788 连通性，异常第一时间经手机端告警。', boundary: '规划扩展槽位；默认只读巡检与告警，不自动重启生产服务。', code: '规划槽位（未来接入运维插件）', cat: 'e2' },
+
+  'e3-msg': { title: '消息与邮件聚合草稿智能体', layer: '外圈 · E3 沟通直播', status: 'plan', target: '电子邮箱、微信/飞书/钉钉通知', provides: '聚合外部来信，识别其中的承诺、联系人与截止时间，自动转入中圈事项流并生成回复草稿。', boundary: '规划扩展槽位；严禁自动发信，所有回复必须人工点发送。', code: '规划槽位（对接 hub/src/assistant/infer.ts）', cat: 'e3' },
+  'e3-live': { title: '直播弹幕与实况导播智能体', layer: '外圈 · E3 沟通直播', status: 'proto', target: '直播间弹幕/评论、桌面屏幕与代码实况舞台', provides: '过滤水贴、提炼观众高价值问题成结构化提问卡，联动代码实况舞台与交互面板展示。', boundary: '不替主播自动发言；弹幕文本经 E6 防注入过滤后再进入模型。', code: 'workbench/server/live-interaction.ts · agent-interaction.ts · dev-stage.ts', cat: 'e3' },
+  'e3-pub': { title: '多平台内容分发草稿智能体', layer: '外圈 · E3 沟通直播', status: 'plan', target: '公众号、知乎、B站、X（Twitter）', provides: '将你的开发日志、架构图、复盘笔记按各平台风格改写成多份发布草稿。', boundary: '规划扩展槽位；只产草稿包，最终审核与发布由人完成。', code: '规划槽位（对接 docs 域与知识大脑）', cat: 'e3' },
+
+  'e4-bill': { title: '账单与财务对账智能体', layer: '外圈 · E4 生活事务', status: 'proto', target: '微信/支付宝/银行导出账单、电子发票邮件', provides: '自动清洗交易流水、分类汇总月度收支、核对金额校验和并标出异常扣费或续费提醒。', boundary: '财务原始文件仅留本机处理，不上传外部第三方服务。', code: 'workbench/server/domains/index.ts (data 域，待接自动导入)', cat: 'e4' },
+  'e4-trip': { title: '物流与行程追踪智能体', layer: '外圈 · E4 生活事务', status: 'plan', target: '快递单号、机票/高铁行程通知、极端天气预警', provides: '追踪包裹签收与航班/车次延误变化，联动中圈日程向手机端发送高优先级提醒。', boundary: '规划扩展槽位；只读追踪 + 提醒。', code: '规划槽位（对接 W4 提醒流）', cat: 'e4' },
+  'e4-health': { title: '健康与作息采集智能体', layer: '外圈 · E4 生活事务', status: 'plan', target: '手机/手环步数、睡眠时长、久坐与作息记录', provides: '把作息与精力数据汇总回本机，与中圈「日程负荷」交叉比对，发现连续熬夜或过劳时提醒降速。', boundary: '规划扩展槽位；隐私数据仅本机落盘。', code: '规划槽位（对接手机端采集与 schedule 角色）', cat: 'e4' },
+
+  'e5-docs': { title: '外部文档与云盘同步智能体', layer: '外圈 · E5 资产插件', status: 'proto', target: '本地 Word/Excel/PDF、Notion、Obsidian、飞书文档、网盘', provides: '定期将散落各处的存量文档抽成纯文本并保留来源链接，回灌进 raw/ 与知识大脑统一检索。', boundary: '以只读同步抽取为主，不反向覆盖你的原始笔记库。', code: 'workbench/server/documents.ts（外部云文档同步待扩展）', cat: 'e5' },
+  'e5-plugins': { title: '插件与技能市场发现智能体', layer: '外圈 · E5 资产插件', status: 'proto', target: 'MCP Server、Agent Skills、DSH 插件市场', provides: '发现、校验外部工具插件，做权限边界初筛后注册进 AgentToolRegistry 供内部与研发智能体调用。', boundary: '插件安装、启停与工具权限必须由用户显式授权。', code: 'workbench/server/agent-plugins.ts · dsh-plugins.ts · plugin-market.ts', cat: 'e5' },
+
+  'e6-sanitize': { title: '外部输入消毒与防注入哨兵', layer: '外圈 · E6 安全守卫', status: 'plan', target: '一切来自网页、邮件、弹幕、第三方插件的非可信文本', provides: '在外部数据进入知识大脑或模型上下文前执行清洗、结构化隔离与 Prompt Injection 检测，防止外部文本劫持本机工具执行。', boundary: '规划扩展槽位；位于外圈与中圈之间，只做拦截与降权。', code: '规划槽位（外圈统一入站过滤器）', cat: 'e6' },
+  'e6-tunnel': { title: '公网隧道与设备心跳哨兵', layer: '外圈 · E6 安全守卫', status: 'proto', target: '手机常驻通道、Hub :7788、公网 HTTPS 转发入口', provides: '校验 /api/identity 防止跨进程双写、监控 Token 鉴权与手机心跳、维护断网待发队列并在重连后核对回执。', boundary: '公网入口只允许转发 7788，严禁转发 7787 或工作台端口（I3）。', code: 'hub/src/mobile/service.ts · workbench/server/brain-client.ts', cat: 'e6' },
+
+  'up1-bus': { title: 'UP1 · 统一事件总线与主动触发引擎', layer: '演进升级 · v4 → v5', status: 'plan', target: '跨工作流事件（采集落盘、CI 失败、行情异动、验收完成）', provides: '用轻量化本地 EventBus 把松散轮询改为事件驱动：手机拍发票自动触发账单对账、CI 失败自动归因推手机、币圈异动自动触发研判。', boundary: '事件日志落盘可回放，触发出的外部动作仍进人工审批闸门。', code: '切入点：hub/src/signals.ts + workbench/server/studio.ts', cat: 'all' },
+  'up2-mem': { title: 'UP2 · 三层记忆与夜间反思整理', layer: '演进升级 · v4 → v5', status: 'plan', target: 'hub/data/brain/ 知识大脑与每日对话/采集碎片', provides: '拆分工作记忆 / 情景记忆 / 规则记忆；每晚自动压缩去重、提炼 2–3 条候选规则，次日给你一份 30 秒确认单。', boundary: '候选规则必须经人工确认才升格为长期规则记忆。', code: '切入点：hub/src/brain/service.ts + hub/src/brain/types.ts', cat: 'all' },
+  'up3-route': { title: 'UP3 · 三级模型路由与本机小模型前哨', layer: '演进升级 · v4 → v5', status: 'plan', target: '全部模型调用（清洗、分类、消毒、规划、编码）', provides: 'L0 确定性脚本（0 成本）→ L1 本机小模型如 Ollama（账单/健康/消毒不出本机）→ L2 云端强模型（复杂规划/开发/研判）。', boundary: '敏感个人数据强制路由至 L0/L1，禁止外传云端模型。', code: '切入点：workbench/server/runners.ts + traffic.ts', cat: 'all' },
+  'up4-eval': { title: 'UP4 · 审批反哺 Tuner 自进化（Eval Gate）', layer: '演进升级 · v4 → v5', status: 'plan', target: '人工审批闸门的历史 REWORK / 草稿改写 / 否定记录', provides: '自动把你打回过的案例沉淀成回归集，策略或提示词变更前必须跑过回归门禁，退化即自动拦截并回滚。', boundary: '不经门禁通过的策略不得上线。', code: '切入点：workbench/server/tuner.ts + studio.ts', cat: 'all' },
+  'up5-entry': { title: 'UP5 · 统一意图入口（热键 + 语音直达）', layer: '演进升级 · v4 → v5', status: 'plan', target: '桌面端全局热键 Alt+Space、手机端快捷指令/语音', provides: '随时随地一句话直达中圈「统筹与编排」自动路由；11 个工作台视图退居二线专门负责核对产出与点确认。', boundary: '热键框仅连本机回环服务，高风险动作照样走确认卡。', code: '切入点：desktop/main.cjs + hub/src/command/router.ts', cat: 'all' }
+};
+
+const STATUS_META = {
+  live: { text: '已落地', cls: 'live' },
+  proto: { text: '已有雏形', cls: 'proto' },
+  plan: { text: '规划扩展', cls: 'plan' }
+};
+
+let activeCat = 'all';
+let activeStatus = 'all';
+let selectedNode = null;
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function renderCatDetail(catId) {
+  const c = CATEGORIES[catId] || CATEGORIES.all;
+  const panel = document.getElementById('detail-panel');
+  const listHtml = c.items.map(it => {
+    const nd = NODES[it.id];
+    const st = nd ? STATUS_META[nd.status] : null;
+    const badge = st ? `<span class="pill ${st.cls}">${st.text}</span>` : '';
+    return `<div class="item" data-jump="${esc(it.id)}"><div class="item-top"><strong>${esc(it.name)}</strong>${badge}</div><span>${esc(it.cap)}</span></div>`;
+  }).join('');
+  panel.innerHTML = `
+    <div class="detail-head">
+      <h2>${esc(c.title)}</h2>
+      <span class="pill ${esc(c.badgeClass)}">${esc(c.badge)}</span>
+    </div>
+    <p class="detail-desc">${esc(c.desc)}</p>
+    <dl>
+      <div><dt>安全与信任边界</dt><dd>${esc(c.boundary)}</dd></div>
+      <div><dt>包含节点（点任意一项看详情）</dt><dd class="list">${listHtml}</dd></div>
+    </dl>
+    <p class="hint">提示：顶部可按「已落地/雏形」与「规划扩展」切换，快速区分现状与未来插槽。</p>
+  `;
+  panel.querySelectorAll('[data-jump]').forEach(el => {
+    el.addEventListener('click', () => selectNode(el.getAttribute('data-jump')));
+  });
+}
+
+function renderNodeDetail(nodeId) {
+  const n = NODES[nodeId];
+  if (!n) return renderCatDetail(activeCat);
+  const st = STATUS_META[n.status];
+  const panel = document.getElementById('detail-panel');
+  panel.innerHTML = `
+    <div class="detail-head">
+      <h2>${esc(n.title)}</h2>
+      <span class="pill ${st.cls}">${st.text}</span>
+    </div>
+    <p class="detail-desc">${esc(n.layer)}</p>
+    <dl>
+      <div><dt>对接对象</dt><dd>${esc(n.target)}</dd></div>
+      <div><dt>提供了什么（核心能力）</dt><dd>${esc(n.provides)}</dd></div>
+      <div><dt>边界与安全约束</dt><dd>${esc(n.boundary)}</dd></div>
+      <div><dt>代码落点 / 规划状态</dt><dd><code>${esc(n.code)}</code></dd></div>
+    </dl>
+    <p class="hint"><button type="button" class="ghost" id="back-cat">返回当前分组总览</button></p>
+  `;
+  document.getElementById('back-cat').addEventListener('click', () => {
+    selectedNode = null;
+    syncVisuals();
+    renderCatDetail(activeCat);
+  });
+}
+
+function statusMatches(st) {
+  if (activeStatus === 'all') return true;
+  if (activeStatus === 'existing') return st === 'live' || st === 'proto';
+  return st === 'plan';
+}
+
+function syncVisuals() {
+  document.querySelectorAll('#cat-filter button').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-cat') === activeCat));
+  });
+  document.querySelectorAll('#status-filter button').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-st') === activeStatus));
+  });
+
+  document.querySelectorAll('.ext-group').forEach(g => {
+    const cat = g.getAttribute('data-cat');
+    const dimCat = activeCat !== 'all' && cat !== activeCat;
+    g.classList.toggle('dim', dimCat);
+    g.classList.toggle('active', activeCat !== 'all' && cat === activeCat);
+  });
+
+  document.querySelectorAll('#spokes path').forEach(p => {
+    const cat = p.getAttribute('data-cat');
+    p.classList.toggle('hl', activeCat !== 'all' && cat === activeCat);
+    p.classList.toggle('dim', activeCat !== 'all' && cat !== activeCat);
+  });
+
+  const innerZone = document.getElementById('inner-zone');
+  innerZone.classList.toggle('dim', false);
+
+  document.querySelectorAll('[data-node]').forEach(el => {
+    const id = el.getAttribute('data-node');
+    const st = el.getAttribute('data-status');
+    el.classList.toggle('selected', id === selectedNode);
+    el.classList.toggle('dim', !statusMatches(st));
+  });
+}
+
+function selectCat(catId) {
+  activeCat = catId;
+  selectedNode = null;
+  syncVisuals();
+  renderCatDetail(catId);
+}
+
+function selectNode(nodeId) {
+  const n = NODES[nodeId];
+  if (!n) return;
+  selectedNode = nodeId;
+  if (n.cat) activeCat = n.cat;
+  syncVisuals();
+  renderNodeDetail(nodeId);
+}
+
+document.querySelectorAll('#cat-filter button').forEach(btn => {
+  btn.addEventListener('click', () => selectCat(btn.getAttribute('data-cat')));
+});
+document.querySelectorAll('#status-filter button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    activeStatus = btn.getAttribute('data-st');
+    syncVisuals();
+  });
+});
+document.querySelectorAll('.ext-group').forEach(g => {
+  g.querySelector('.ext-card').addEventListener('click', () => selectCat(g.getAttribute('data-cat')));
+});
+document.querySelectorAll('[data-node]').forEach(el => {
+  el.addEventListener('click', e => {
+    e.stopPropagation();
+    selectNode(el.getAttribute('data-node'));
+  });
+});
+
+const themeBtn = document.getElementById('theme-toggle');
+themeBtn.addEventListener('click', () => {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? '' : 'dark');
+  themeBtn.textContent = dark ? '深色' : '浅色';
+});
+
+selectCat('all');
+</script>
+</body>
+</html>

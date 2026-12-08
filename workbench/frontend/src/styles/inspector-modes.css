@@ -1,0 +1,79 @@
+/* 检查器双模式：看过程 / 看产出
+ * 来源：.oil-ui/workbench-main-redesign-20261205/explore/first-screen.css
+ * 把原来 6 个平级页签收成「先选模式、再选页签」两级，页签降为 12px 次级行。
+ * 变量复用 studio.css，不新造色相。
+ */
+
+.insp-modes {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  /* 成果栏被拖窄或改成窄屏浮层时，模式页签横向滚动而不是被裁掉 */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.insp-modes::-webkit-scrollbar { display: none; }
+
+.insp-mode {
+  position: relative;
+  height: 40px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 140ms;
+}
+
+.insp-mode:hover {
+  color: var(--ink);
+}
+
+.insp-mode.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.insp-mode.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--blue);
+}
+
+.insp-tabs-sub {
+  height: 30px;
+  padding: 0 8px 0 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.insp-tabs-sub .insp-tab {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.insp-tabs-sub .insp-tab.active {
+  font-weight: 500;
+}
+
+.insp-tabs-sub .insp-tab.active::after {
+  left: 6px;
+  right: 6px;
+  height: 2px;
+}

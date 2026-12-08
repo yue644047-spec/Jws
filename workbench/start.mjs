@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -15,6 +15,9 @@ import { LiveWorkspaceMonitor } from './server/watcher.ts';
 import { LiveInteractionService } from './server/live-interaction.ts';
 import { AgentDocsService } from './server/agent-docs.ts';
 import { QaTemplateService } from './server/qa-templates.ts';
+import { DirectorService } from './server/director-engine.ts';
+import { VoiceLiveAddonService } from './server/voice-live-addon.ts';
+import { createHotModuleReloader } from './hot-server.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const LOCAL_DIST = join(import.meta.dirname, 'dist');
@@ -68,6 +71,54 @@ function isPortInUse(port, host) {
       server.close(() => resolveUsed(false));
     });
   });
+}
+
+/** 等待端口释放：自动重启时旧进程的监听 socket 可能尚未关闭，最多等待 timeoutMs。 */
+async function waitPortFree(port, host, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await isPortInUse(port, host))) return true;
+    await new Promise(resolveWait => setTimeout(resolveWait, 120));
+  }
+  return !(await isPortInUse(port, host));
+}
+
+/**
+ * 选择工作台监听端口：优先复用上次运行记录的端口。
+ *
+ * 以前每次启动都用 freePort() 取随机端口，导致 `node --watch` 自动重启后地址变化：
+ * 浏览器标签页里的 Vite 客户端会一直探测旧端口，永远等不到服务恢复，只能手动刷新。
+ * 复用端口后重启地址不变，Vite 客户端探测成功会自动 location.reload()。
+ */
+async function resolveStablePort() {
+  let previous = 0;
+  try {
+    const raw = JSON.parse(readFileSync(join(import.meta.dirname, 'runtime.json'), 'utf8'));
+    const matched = /:(\d+)\/?$/u.exec(String(raw.origin ?? ''));
+    if (matched) previous = Number(matched[1]);
+  } catch {
+    // 首次运行、文件不存在或内容损坏时回落到随机端口。
+  }
+  if (previous > 0 && (await waitPortFree(previous, '127.0.0.1'))) return previous;
+  return await freePort();
+}
+
+/**
+ * 复用上次运行自动生成的启动 token，仅用于开发模式的自动重启。
+ *
+ * 端口复用解决的是「浏览器找不到服务」，但 token 每次随机重生会让找到服务后依旧 401，
+ * 旧标签页自动 reload 完还是打不开。开发模式沿用上次 token 后，重启即无感继续。
+ * 只接受上次自动生成的 64 位十六进制值：显式 `--token` 或环境变量始终优先，
+ * 非开发模式也不走这条路径，避免磁盘上的旧值变成长期有效凭据。
+ */
+function reusePreviousDevToken() {
+  try {
+    const raw = JSON.parse(readFileSync(join(import.meta.dirname, 'runtime.json'), 'utf8'));
+    const token = new URL(String(raw.url ?? '')).searchParams.get('token');
+    return token !== null && /^[\da-f]{64}$/u.test(token) ? token : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -305,9 +356,13 @@ async function main() {
     brainUnavailable,
   );
 
-  const hostPort = requestedPort > 0 ? requestedPort : await freePort();
+  const hostPort = requestedPort > 0 ? requestedPort : await resolveStablePort();
   const hostOrigin = `http://127.0.0.1:${String(hostPort)}`;
-  const token = argument('token') ?? process.env.JWS_WORKBENCH_TOKEN ?? randomBytes(32).toString('hex');
+  // 显式 --token / 环境变量优先；开发模式其次复用上次自动生成的 token，最后才随机。
+  const token = argument('token')
+    ?? process.env.JWS_WORKBENCH_TOKEN
+    ?? (devMode ? reusePreviousDevToken() : undefined)
+    ?? randomBytes(32).toString('hex');
   const hmrSecret = randomBytes(24).toString('hex');
   const previewToken = derivePreviewToken(token);
   const live = new LiveInteractionService(config.studioDataDir, {
@@ -330,8 +385,11 @@ async function main() {
     allowedRoots: [config.projectsRoot, config.jwsRoot],
   });
   const qaTemplates = new QaTemplateService(config.studioDataDir);
+  const director = new DirectorService(config, runners);
+  director.recoverOnBoot();
+  const voiceLive = new VoiceLiveAddonService({ config, director });
 
-  const apiHandler = createStudioApiHandler({
+  const routerOptions = {
     config,
     studio,
     monitor,
@@ -341,7 +399,41 @@ async function main() {
     live,
     agentDocs,
     qaTemplates,
-  });
+    director,
+    voiceLive,
+  };
+  let activeApiHandler = createStudioApiHandler(routerOptions);
+  // 宿主持有的是这个固定转发函数：热替换只换 activeApiHandler，HTTP/SSE 服务与状态实例都不重建。
+  const apiHandler = (req, res) => activeApiHandler(req, res);
+
+  // 开发模式下只对无状态的 route 层做进程内热替换：改 handler.ts 不再重启宿主，
+  // 正在执行的线程与已建立的 SSE 连接都保留。其余后端文件仍由 node --watch 重启。
+  const routeReloader = devMode
+    ? createHotModuleReloader({
+      file: join(import.meta.dirname, 'server', 'handler.ts'),
+      load: module => (typeof module.createStudioApiHandler === 'function'
+        ? module.createStudioApiHandler(routerOptions)
+        : undefined),
+      onSwap: handler => {
+        activeApiHandler = handler;
+        monitor.recordHmr({
+          kind: 'update',
+          summary: '后端路由层已热替换：进程未重启，进行中的任务与 SSE 连接保留',
+          modules: ['workbench/server/handler.ts'],
+          cwd: config.jwsRoot,
+        });
+      },
+      onError: ({ message }) => {
+        monitor.recordHmr({
+          kind: 'error',
+          summary: '路由热替换失败，继续使用上一版：' + message,
+          modules: ['workbench/server/handler.ts'],
+          cwd: config.jwsRoot,
+        });
+      },
+      log,
+    })
+    : null;
 
   let viteOwned = null;
   let devUrl = argument('dev-url') ?? process.env.JWS_WORKBENCH_DEV_URL;
@@ -390,11 +482,13 @@ async function main() {
   const stop = async (code = 0) => {
     if (stopping) return;
     stopping = true;
+    routeReloader?.dispose();
     live.dispose();
     monitor.dispose();
     if (viteOwned?.child.pid !== undefined) stopProcess(viteOwned.child.pid);
     await Promise.allSettled([
       host.close(),
+      director.dispose(),
       runners.dispose(),
       hubBundle?.instance?.dispose?.() ?? Promise.resolve(),
     ]);

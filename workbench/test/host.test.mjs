@@ -1,4 +1,4 @@
-﻿﻿import test from 'node:test';
+﻿﻿﻿﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
@@ -307,6 +307,58 @@ test('concurrent startup reuses the running Hub instead of starting a second rem
     try {
       const stats = await reopened.brain.stats();
       assert.ok(stats.totalEntries >= 1, '重启后数据不得丢失');
+    } finally {
+      await reopened.dispose();
+    }
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('concurrent workbench clients writing through one Hub keep every entry and never clobber each other', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'jws-hub-isolation-'));
+  const cfg = makeHubConfig(dataDir, 0);
+  const hub = await startRealHub(cfg);
+  const port = hub.server.address().port;
+  const origin = `http://127.0.0.1:${String(port)}`;
+  try {
+    // 三个独立工作台客户端同时复用同一个 Hub，模拟多项目并行开发。
+    const clients = [0, 1, 2].map(() => new RemoteBrainClient({ origin, token: cfg.token }));
+    const writes = [];
+    for (const [clientIndex, client] of clients.entries()) {
+      for (let i = 0; i < 5; i += 1) {
+        writes.push(client.remember({
+          scopeType: 'project',
+          scopeId: `project-${String(clientIndex)}`,
+          kind: 'fact',
+          title: `并发写入 ${String(clientIndex)}-${String(i)}`,
+          content: `客户端 ${String(clientIndex)} 的第 ${String(i)} 条记录，必须独立保留。`,
+        }));
+      }
+    }
+    const created = await Promise.all(writes);
+    assert.equal(created.length, 15);
+    assert.equal(new Set(created.map(entry => entry.id)).size, 15, '每条并发写入都必须拿到独立 id');
+
+    // 全部落盘：任何一条都不能被其他客户端的写入覆盖。
+    const stats = await clients[0].stats();
+    assert.equal(stats.totalEntries, 15, '并发写入后条目数必须等于写入次数');
+
+    // 项目作用域隔离：检索某个项目时不得混入其他项目的记录。
+    // 检索本身有 token 预算与相关性截断，所以只断言“不串项目”，不断言条数。
+    for (const [clientIndex, client] of clients.entries()) {
+      const recalled = await client.recall({ query: '并发写入', projectId: `project-${String(clientIndex)}`, graphHops: 0 });
+      const titles = [...recalled.global, ...recalled.domain, ...recalled.project].map(hit => hit.entry.title);
+      assert.ok(titles.length > 0, `项目 project-${String(clientIndex)} 必须能检索到自己的记录`);
+      assert.ok(titles.every(title => title.startsWith(`并发写入 ${String(clientIndex)}-`)), '不得检索到其他项目的记录');
+    }
+
+    // 重启后数据仍在，证明写入真的落到了 Hub 的磁盘状态而不是内存副本。
+    await hub.dispose();
+    const reopened = await startRealHub({ ...cfg, port });
+    try {
+      const statsAfter = await reopened.brain.stats();
+      assert.equal(statsAfter.totalEntries, 15, '重启后并发写入的记录不得丢失');
     } finally {
       await reopened.dispose();
     }

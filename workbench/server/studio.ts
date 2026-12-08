@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve, sep } from 'node:path';
 import { createWorkspaceDirectory, isAllowedProjectPath } from './config.ts';
-import type { StudioConfig } from './config.ts';
+import type { DevAgent, StudioConfig } from './config.ts';
 import { captureGitBaseline, collectWorkspaceDiff, commitAndPush, hashPaths, listChangedPaths } from './git.ts';
 import type { DeepSeekRunRequest, DeepSeekRunOutput, PipelineRunners } from './runners.ts';
 import { AgentPluginFactory } from './agent-plugins.ts';
+import { DshPluginRuntime } from './dsh-plugins.ts';
 import { AgentInteractionService } from './agent-interaction.ts';
 import { TrafficBudgetError, TrafficGuard, type TrafficBudgetConfig, type TrafficSummary } from './traffic.ts';
 import { DomainRegistry, type CommandRoutingPlan, type DomainPackSpec } from './domains/index.ts';
@@ -37,12 +38,23 @@ import type {
   WorkspaceDiff,
 } from './types.ts';
 import type { LiveWorkspaceMonitor } from './watcher.ts';
+import { devStageIdOf, isDevStageId } from './dev-stage.ts';
+import { DEEPSEEK_MODELS, normalizeDeepSeekModel, resolveDeepSeekModel, type DeepSeekModelId } from '../shared/models.ts';
+export { DEEPSEEK_MODELS, isDeepSeekModel, normalizeDeepSeekModel } from '../shared/models.ts';
+export type { DeepSeekModelId } from '../shared/models.ts';
 
 const DEFAULT_AUTO_ADVANCE: AutoAdvanceConfig = {
   enabled: true,
   maxAutoRounds: 5,
   maxStagnantRounds: 2,
 };
+
+/**
+ * 单次继承时最多向上总结的母会话层数（软上限）。
+ * 会话树本身不限层级；超过该层数的更早祖先不会被静默丢弃，
+ * 而是在注入的上下文中显式声明"已省略 N 层"，前端记忆条同样会展示。
+ */
+export const MAX_INHERITED_ANCESTOR_DEPTH = 12;
 
 function resolveAutoAdvance(mode: ThreadMode, input?: boolean | Partial<AutoAdvanceConfig>): AutoAdvanceConfig {
   if (mode === 'chat') {
@@ -94,6 +106,12 @@ function atomicWriteJson(targetPath: string, data: unknown): void {
  */
 const DECISION_LINE = /^(?:\*\*|__|#{1,6}\s*)?(?:DECISION|验收结论)\s*[:：]\s*(PASS|REWORK|通过|不通过|返工)(?:\*\*|__)?$/iu;
 
+function validateRequestedModel(value: unknown): DeepSeekModelId {
+  const model = resolveDeepSeekModel(value);
+  if (!model) throw new StudioError(400, '不支持的模型：' + String(value) + '，可选：' + DEEPSEEK_MODELS.join(' / '));
+  return model;
+}
+
 function normalizeDecisionToken(token: string): ReviewDecision {
   const val = token.toUpperCase();
   if (val === 'PASS' || token === '通过') return 'PASS';
@@ -132,7 +150,7 @@ export function captureRoundSnapshot(thread: PipelineThread): RoundSnapshot {
       summary: s.summary,
     })),
     planArtifact: lastOf('codex_plan'),
-    devArtifact: lastOf('deepseek_dev'),
+    devArtifact: lastOf(devStageIdOf(thread.stages)),
     reviewArtifact: lastOf('antigravity_review'),
     capturedAt: Date.now(),
   };
@@ -171,7 +189,7 @@ export function buildThreadResumeContext(
     .map(s => `- ${s.actor} / ${s.title}：${s.status}${s.decision ? `（判定 ${s.decision}）` : ''}${s.summary ? ` — ${clipText(s.summary, 300)}` : ''}`);
 
   const lastPlan = [...thread.artifacts].reverse().find(a => a.stageId === 'codex_plan');
-  const lastDev = [...thread.artifacts].reverse().find(a => a.stageId === 'deepseek_dev');
+  const lastDev = [...thread.artifacts].reverse().find(a => isDevStageId(a.stageId));
   const lastReview = [...thread.artifacts].reverse().find(a => a.stageId === 'antigravity_review');
 
   const readClipped = (name: string | null | undefined, limit: number): string => {
@@ -211,18 +229,24 @@ export function buildThreadResumeContext(
   return sections.join('\n');
 }
 
-function buildStages(mode: ThreadMode): StageRecord[] {
+export function buildStages(mode: ThreadMode, traeReview = false, devAgent: DevAgent = 'deepseek'): StageRecord[] {
   if (mode === 'chat') return [];
   if (mode === 'autopilot') {
     return [
       { id: 'autopilot_decompose', actor: 'DeepSeek', title: '自动拆解任务树', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null },
     ];
   }
+  const devStage: StageRecord = devAgent === 'trae'
+    ? { id: 'trae_dev', actor: 'Trae', title: '工作区开发实现（Trae Agent）', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null }
+    : { id: 'deepseek_dev', actor: 'DeepSeek', title: '工作区开发实现', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null };
   const base: StageRecord[] = [
     { id: 'codex_plan', actor: 'Codex', title: '读取任务与形成计划', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null },
-    { id: 'deepseek_dev', actor: 'DeepSeek', title: '工作区开发实现', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null },
+    devStage,
     { id: 'antigravity_review', actor: 'Antigravity', title: '独立代码验收', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null },
   ];
+  if (traeReview) {
+    base.push({ id: 'trae_review', actor: 'Trae', title: 'Trae Agent 独立复核', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null });
+  }
   if (mode === 'major') {
     base.push({ id: 'codex_review', actor: 'Codex', title: '重大变更双重复核', status: 'pending', startedAt: null, finishedAt: null, summary: '', artifactName: null });
   }
@@ -443,6 +467,7 @@ export class StudioService {
   readonly milestones: ProjectMilestoneService;
   readonly projectTime: ProjectTimeService;
   readonly plugins: AgentPluginFactory;
+  readonly dsh: DshPluginRuntime;
   private readonly interactions: AgentInteractionService;
 
   constructor(
@@ -470,7 +495,8 @@ export class StudioService {
       });
       this.brainUnavailableReason = null;
     }
-    this.plugins = new AgentPluginFactory(config, () => this.brain);
+    this.dsh = new DshPluginRuntime(config);
+    this.plugins = new AgentPluginFactory(config, () => this.brain, this.dsh);
     this.interactions = new AgentInteractionService(thread => this.emitThread(thread));
     this.domains = new DomainRegistry();
     this.tuner = new SelfTuner(config.hubDataDir, this.brain ?? undefined);
@@ -504,6 +530,22 @@ export class StudioService {
     });
     this.milestones = new ProjectMilestoneService(config.studioDataDir, { projects: () => this.listStudioProjects(), workItems: projectId => this.workItems.list(projectId).items });
     this.projectTime = new ProjectTimeService(config.studioDataDir, { projects: () => this.listStudioProjects(), workItems: id => this.workItems.list(id).items, projectStatus: id => this.projectManager.profileFor(id).status });
+  }
+
+  /**
+   * 把附件里的图片抽成多模态入参。
+   * 图片不能拼进 prompt 文本（base64 会撑爆上下文），必须以 images 字段单独携带。
+   */
+  private static imagesOf(doc: AttachedDocument | undefined): Array<{ mime: string; base64: string; name?: string }> | undefined {
+    if (!doc || doc.kind !== 'image' || !doc.base64 || !doc.mime) return undefined;
+    return [{ mime: doc.mime, base64: doc.base64, name: doc.name }];
+  }
+
+  /** 附件在 prompt 里的文字占位：图片只留说明，文本才拼正文。*/
+  private static docPromptBlock(doc: AttachedDocument | undefined, label: string): string {
+    if (!doc) return '';
+    if (doc.kind === 'image') return `\n【${label}：${doc.name}】\n（图片已作为多模态输入随本条消息发送，请直接查看图片内容）`;
+    return `\n【${label}：${doc.name}】\n${doc.content}`;
   }
 
   private async runDeepSeek(request: DeepSeekRunRequest): Promise<DeepSeekRunOutput> {
@@ -731,6 +773,7 @@ export class StudioService {
         if (!item || typeof item !== 'object' || typeof (item as { id?: unknown }).id !== 'string') continue;
         const rawThread = item as PipelineThread & { dshSessionId?: unknown };
         delete rawThread.dshSessionId;
+        rawThread.model = normalizeDeepSeekModel(rawThread.model, this.config.defaultModel);
         rawThread.cwd = resolve(rawThread.cwd || this.config.jwsRoot);
         const ownerProject =
           (rawThread.projectId && this.projects.get(rawThread.projectId)) ||
@@ -750,7 +793,11 @@ export class StudioService {
         for (const art of rawThread.artifacts ?? []) {
           if ((art.stageId as string) === 'dsh_dev') art.stageId = 'deepseek_dev';
         }
-        if (rawThread.question?.status === 'pending') rawThread.question.status = 'interrupted';
+        if (rawThread.question?.status === 'pending') {
+          rawThread.question.status = 'interrupted';
+          const askedMessage = (rawThread.messages ?? []).find(message => message.id === rawThread.question!.id);
+          if (askedMessage) askedMessage.title = '向你确认 · 因服务重启中断';
+        }
         if (rawThread.status === 'running') {
           rawThread.status = 'cancelled';
           rawThread.lastError = '服务重启中断了本轮执行，可重新发送或发起返工。';
@@ -992,6 +1039,7 @@ export class StudioService {
     workItem?: PipelineThread['workItem'];
     workItemContext?: string;
   } = {}): PipelineThread {
+    const model = input.model === undefined ? normalizeDeepSeekModel(this.config.defaultModel) : validateRequestedModel(input.model);
     let parent: PipelineThread | null = null;
     if (input.parentId) {
       parent = this.getThread(input.parentId);
@@ -1039,14 +1087,14 @@ export class StudioService {
       status: 'idle',
       pinned: false,
       provider: input.provider ?? this.config.defaultProvider,
-      model: input.model ?? this.config.defaultModel,
+      model,
       previewUrl: null,
       createdAt: now,
       updatedAt: now,
       lastError: null,
       reviewDecision: null,
       round: 0,
-      stages: buildStages(mode),
+      stages: buildStages(mode, this.config.traeReview, this.config.devAgent),
       messages: input.workItemContext ? [{ id: randomUUID(), role: 'system', kind: 'text', actor: 'Jws', title: '工作项需求快照', text: input.workItemContext, createdAt: now }] : [],
       artifacts: [],
       contextSummary: null,
@@ -1059,7 +1107,7 @@ export class StudioService {
     this.threads.set(thread.id, thread);
     this.emitThread(thread);
     this.monitor.emit('project', project);
-    this.monitor.watchWorkspace(thread.cwd);
+    this.monitor.watchWorkspace(thread.cwd, () => this.threads.get(thread.id)?.gitBaseline ?? null);
     return thread;
   }
 
@@ -1068,19 +1116,20 @@ export class StudioService {
     patch: { pinned?: boolean; title?: string; mode?: ThreadMode; model?: string; previewUrl?: string | null },
   ): PipelineThread {
     const thread = this.getThread(id);
+    const model = patch.model === undefined ? undefined : validateRequestedModel(patch.model);
     if (thread.workItem && patch.mode && !['pipeline', 'major'].includes(patch.mode)) throw new StudioError(409, '项目工作项需使用研发流水线或重大任务模式');
     if (thread.status === 'running' && patch.mode && patch.mode !== thread.mode) {
       throw new StudioError(409, '运行中不能切换执行模式');
     }
     if (typeof patch.pinned === 'boolean') thread.pinned = patch.pinned;
     if (typeof patch.title === 'string' && patch.title.trim()) thread.title = patch.title.trim().slice(0, 120);
-    if (patch.model && typeof patch.model === 'string') thread.model = patch.model;
+    if (model !== undefined) thread.model = model;
     if (patch.previewUrl !== undefined) {
       thread.previewUrl = typeof patch.previewUrl === 'string' && patch.previewUrl.trim() ? patch.previewUrl.trim() : null;
     }
     if (patch.mode && patch.mode !== thread.mode) {
       thread.mode = patch.mode;
-      if (thread.round === 0) thread.stages = buildStages(patch.mode);
+      if (thread.round === 0) thread.stages = buildStages(patch.mode, this.config.traeReview, this.config.devAgent);
     }
     thread.updatedAt = Date.now();
     this.emitThread(thread);
@@ -1145,6 +1194,7 @@ export class StudioService {
     if (this.activeControllers.has(thread.id) || thread.status === 'running') {
       throw new StudioError(409, '当前线程正在执行中，请等待完成或先点击停止');
     }
+    const model = req.model === undefined ? normalizeDeepSeekModel(thread.model, this.config.defaultModel) : validateRequestedModel(req.model);
     let text = req.text?.trim() ?? '';
     if (!text) throw new StudioError(400, '请输入需求或问题内容');
     if (thread.workItem) {
@@ -1156,7 +1206,7 @@ export class StudioService {
 
     const priorHistory = buildConversationHistory(thread.messages);
     if (req.mode) thread.mode = req.mode;
-    if (req.model) thread.model = req.model;
+    thread.model = model;
     if (
       thread.messages.length === 0 &&
       (thread.title.endsWith('· 新任务') ||
@@ -1182,6 +1232,9 @@ export class StudioService {
       thread.lastRoundSnapshot = captureRoundSnapshot(thread);
     }
     thread.lastError = null;
+    // 上一轮被打断时留下的中断标记必须在开新一轮前清掉：恢复走 resumeThread 会清掉，
+    // 但直接发消息不会，残留的 cancelled 会被拼进提示词，让模型误判上一轮中断原因。
+    thread.interruptKind = null;
     thread.status = 'running';
     thread.updatedAt = Date.now();
     if (thread.projectId && this.projects.has(thread.projectId)) {
@@ -1189,7 +1242,7 @@ export class StudioService {
       owner.updatedAt = thread.updatedAt;
       this.monitor.emit('project', owner);
     }
-    this.monitor.watchWorkspace(thread.cwd);
+    this.monitor.watchWorkspace(thread.cwd, () => this.threads.get(thread.id)?.gitBaseline ?? null);
 
     const controller = new AbortController();
     this.activeControllers.set(thread.id, controller);
@@ -1198,6 +1251,7 @@ export class StudioService {
       this.emitThread(thread);
       void this.executeChat(thread, text, priorHistory, req.document, req.references, controller);
     } else if (thread.mode === 'autopilot') {
+      thread.autopilotPlan = undefined;
       thread.round += 1;
       thread.reviewDecision = null;
       thread.stages = buildStages('autopilot');
@@ -1206,7 +1260,7 @@ export class StudioService {
     } else {
       thread.round += 1;
       thread.reviewDecision = null;
-      thread.stages = buildStages(thread.mode);
+      thread.stages = buildStages(thread.mode, this.config.traeReview, this.config.devAgent);
       thread.reviewedPaths = [];
       thread.reviewedHashes = undefined;
       this.emitThread(thread);
@@ -1247,7 +1301,7 @@ export class StudioService {
     thread.stagnantRounds = 0;
     thread.reviewDecision = null;
     thread.status = 'running';
-    const stages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode);
+    const stages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode, this.config.traeReview, this.config.devAgent);
     const planStage = stages.find(s => s.id === 'codex_plan');
     if (planStage) {
       planStage.status = 'skipped';
@@ -1280,6 +1334,28 @@ export class StudioService {
     if (thread.mode === 'chat') {
       const pending = thread.question?.status === 'interrupted' ? '上次服务中断时尚未回答的问题：' + thread.question.question + '。请重新提出仍需确认的问题，等待我的回答后继续。' : '请核对当前工作区，从上次中断处继续完成任务。';
       return this.sendMessage(thread.id, { text: extraInstruction.trim() || pending });
+    }
+    if (thread.mode === 'autopilot') {
+      const plan = thread.autopilotPlan;
+      if (!plan) {
+        const original = thread.messages.findLast(message => message.role === 'user')?.text ?? '';
+        return this.sendMessage(thread.id, { text: extraInstruction.trim() || original || '继续完成上次自动拆解任务' });
+      }
+      if (thread.stages.some(stage => stage.childThreadId && this.getThread(stage.childThreadId).status === 'running')) {
+        throw new StudioError(409, '请先停止仍在运行的子会话，再继续自动拆解');
+      }
+      const note = extraInstruction.trim();
+      if (note) {
+        plan.requirementText += '\n\n【人工补充】\n' + note;
+        thread.messages.push({ id: randomUUID(), role: 'user', kind: 'text', text: note, createdAt: Date.now() });
+      }
+      thread.status = 'running'; thread.lastError = null; thread.pauseReason = null; thread.interruptKind = null;
+      thread.updatedAt = Date.now();
+      const controller = new AbortController();
+      this.activeControllers.set(thread.id, controller);
+      this.emitThread(thread);
+      void this.executeAutopilot(thread, plan.requirementText, buildConversationHistory(thread.messages), undefined, undefined, controller, true);
+      return thread;
     }
     this.beginWorkItemExecution(thread);
     const autoCfg = thread.autoAdvance ?? resolveAutoAdvance(thread.mode);
@@ -1315,9 +1391,9 @@ export class StudioService {
       }
       thread.status = 'running';
       thread.updatedAt = Date.now();
-      const stages = buildStages(thread.mode);
+      const stages = buildStages(thread.mode, this.config.traeReview, this.config.devAgent);
       for (const st of stages) {
-        if (st.id === 'codex_plan' || st.id === 'deepseek_dev') {
+        if (st.id === 'codex_plan' || isDevStageId(st.id)) {
           st.status = 'skipped';
           st.summary = '沿用上一轮已完成的计划与开发结果，仅重跑独立验收';
         }
@@ -1353,7 +1429,7 @@ export class StudioService {
       }
       thread.status = 'running';
       thread.updatedAt = Date.now();
-      thread.stages = buildStages(thread.mode);
+      thread.stages = buildStages(thread.mode, this.config.traeReview, this.config.devAgent);
       this.emitThread(thread);
       const controller = new AbortController();
       this.activeControllers.set(thread.id, controller);
@@ -1454,18 +1530,21 @@ export class StudioService {
     }
   }
 
-  private collectAncestors(thread: PipelineThread): PipelineThread[] {
+  /** 从 parentId 逐层上溯，返回最多 N 层祖先（由远到近）与被省略的更早层数。*/
+  private collectAncestors(thread: PipelineThread): { ancestors: PipelineThread[]; omitted: number } {
     const ancestors: PipelineThread[] = [];
     const seen = new Set<string>([thread.id]);
     let cursor = thread.parentId ?? null;
-    while (cursor && !seen.has(cursor) && ancestors.length < 12) {
+    let omitted = 0;
+    while (cursor && !seen.has(cursor)) {
       seen.add(cursor);
       const parent = this.threads.get(cursor);
       if (!parent) break;
-      ancestors.unshift(parent);
+      if (ancestors.length < MAX_INHERITED_ANCESTOR_DEPTH) ancestors.unshift(parent);
+      else omitted += 1;
       cursor = parent.parentId ?? null;
     }
-    return ancestors;
+    return { ancestors, omitted };
   }
 
   private async generateAndCacheThreadSummary(
@@ -1541,10 +1620,15 @@ export class StudioService {
     controller: AbortController,
     onStatus?: (text: string) => void,
   ): Promise<string> {
-    const ancestors = this.collectAncestors(thread);
-    if (ancestors.length === 0) return '';
+    const { ancestors, omitted } = this.collectAncestors(thread);
+    if (ancestors.length === 0 && omitted === 0) return '';
 
     const blocks: string[] = [];
+    if (omitted > 0) {
+      blocks.push(
+        `\n【继承说明】本会话上游还有 ${omitted} 层更早的母对话，超出单次继承深度上限（${MAX_INHERITED_ANCESTOR_DEPTH} 层），未纳入本次上下文。若需要其结论，请在当前会话中明确提及或引用。`,
+      );
+    }
     for (const ancestor of ancestors) {
       if (controller.signal.aborted) throw new Error('任务已取消');
       const usable = getUsableSummaryMessages(ancestor.messages);
@@ -1611,7 +1695,7 @@ export class StudioService {
         `你处于 Jws Studio 大任务「${thread.projectName}」（工作目录：${thread.cwd}）中的对话会话「${thread.title}」。请自然清晰地与用户交流；如果涉及仓库文件、文档、代码改动或产品演示页面，请基于真实读取的工具结果作答，简体中文回复。`,
         parentContext,
         refs?.length ? `\n【引用资料】\n${refs.map(r => `- ${r.title}: ${r.summary}`).join('\n')}` : '',
-        doc ? `\n【附带需求文档：${doc.name}】\n${doc.content}` : '',
+        StudioService.docPromptBlock(doc, '附带需求文档'),
         `\n【用户输入】\n${text}`,
       ].filter(Boolean).join('\n');
 
@@ -1621,6 +1705,7 @@ export class StudioService {
         prompt,
         history,
         model: thread.model,
+        images: StudioService.imagesOf(doc),
         signal: controller.signal,
         onEvent: ev => {
           if (ev.kind === 'delta') {
@@ -1636,7 +1721,18 @@ export class StudioService {
         },
       });
       assistantMsg.text = out.finalResponse.trim() || streamed || '（已完成执行，无文本输出）';
-      thread.status = 'completed';
+      if (out.truncated) {
+        thread.status = 'waiting_human';
+        thread.interruptKind = 'dev_truncated';
+        thread.pauseReason = out.stopReason === 'step_limit'
+          ? `已执行 ${out.stepsUsed ?? '本轮上限'} 轮，并用掉 ${out.continuationsUsed ?? 0} 次自动续接，任务尚未收尾；可继续执行剩余工作`
+          : '模型输出被截断，当前结果不完整；可继续执行剩余工作';
+        thread.lastError = thread.pauseReason;
+      } else {
+        thread.status = 'completed';
+        thread.pauseReason = null;
+        thread.interruptKind = null;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'DeepSeek 执行失败';
       assistantMsg.kind = 'error';
@@ -1659,8 +1755,11 @@ export class StudioService {
     doc: AttachedDocument | undefined,
     refs: ReferencedHubItem[] | undefined,
     controller: AbortController,
+    resume = false,
   ): Promise<void> {
     const r = thread.round;
+    const restoring = resume && Boolean(thread.autopilotPlan);
+    class IncompleteAutopilotError extends Error {}
     const childList: PipelineThread[] = [];
     const setStage = (id: StageId, patch: Partial<StageRecord>) => {
       const st = thread.stages.find(s => s.id === id);
@@ -1694,71 +1793,83 @@ export class StudioService {
     };
 
     try {
-      setStage('autopilot_decompose', {
-        status: 'running',
-        startedAt: Date.now(),
-        liveText: '正在分析目标并自动拆解子任务树…',
-      });
+      let decomposed: { overview: string; tasks: DecomposedTaskSpec[] };
+      let decomposeMsg: ThreadMessage;
+      if (restoring) {
+        decomposed = thread.autopilotPlan!;
+        decomposeMsg = thread.messages.findLast(message => message.title === '任务拆解总控 · 规划子任务树') ?? { id: randomUUID(), role: 'assistant', kind: 'stage_result', text: '', createdAt: Date.now() };
+      } else {
+        setStage('autopilot_decompose', {
+          status: 'running',
+          startedAt: Date.now(),
+          liveText: '正在分析目标并自动拆解子任务树…',
+        });
 
-      const decomposeMsg: ThreadMessage = {
-        id: randomUUID(),
-        role: 'assistant',
-        kind: 'stage_result',
-        actor: 'DeepSeek',
-        title: '任务拆解总控 · 规划子任务树',
-        text: '正在拆解任务并规划从零构建步骤…',
-        createdAt: Date.now(),
-      };
-      thread.messages.push(decomposeMsg);
-      this.emitThread(thread);
+        decomposeMsg = {
+          id: randomUUID(),
+          role: 'assistant',
+          kind: 'stage_result',
+          actor: 'DeepSeek',
+          title: '任务拆解总控 · 规划子任务树',
+          text: '正在拆解任务并规划从零构建步骤…',
+          createdAt: Date.now(),
+        };
+        thread.messages.push(decomposeMsg);
+        this.emitThread(thread);
 
-      const parentContext = await this.prepareInheritedParentContext(thread, controller, statusText => {
-        setStage('autopilot_decompose', { liveText: statusText });
-      });
+        const parentContext = await this.prepareInheritedParentContext(thread, controller, statusText => {
+          setStage('autopilot_decompose', { liveText: statusText });
+        });
 
-      const decomposePrompt = [
-        '请将用户派发的大任务自动拆解为 3~4 个按顺序递进的子任务节点，用于实时开发演播（从无到有逐步呈现成品）。',
-        '重要规范：',
-        '1. 如果任务可以做出 Web 界面 / 工具 / 游戏 / 可视化 / 产品原型，必须在第 1 步或第 2 步就尽快生成可直接在浏览器运行预览的 HTML 页面（推荐 `index.html` + 相对路径的 `./style.css` / `./app.js` 或单文件离线零外部 CDN 依赖的交互 HTML），并在后续步骤中逐步演化功能、交互和视觉质感！',
-        '2. 仅输出 JSON 对象（不要调工具），格式严格如下：',
-        '{"overview":"一句话整体架构思路","tasks":[{"title":"1. 方案与初始原型","goal":"详细说明该步落盘的文档、基础结构与初始可预览界面"},{"title":"2. 核心能力实现","goal":"..."},{"title":"3. 视觉交互与校验交付","goal":"..."}]}',
-        '',
-        `【工作区目录】${thread.cwd}`,
-        parentContext,
-        `【大任务目标】\n${requirementText}`,
-        refs?.length ? `\n【引用资料】\n${refs.map(item => `- ${item.title}: ${item.summary}`).join('\n')}` : '',
-        doc ? `\n【附件文档：${doc.name}】\n${doc.content}` : '',
-      ].filter(Boolean).join('\n');
+        const decomposePrompt = [
+          '请将用户派发的大任务自动拆解为 3~4 个按顺序递进的子任务节点，用于实时开发演播（从无到有逐步呈现成品）。',
+          '重要规范：',
+          '1. 如果任务可以做出 Web 界面 / 工具 / 游戏 / 可视化 / 产品原型，必须在第 1 步或第 2 步就尽快生成可直接在浏览器运行预览的 HTML 页面（推荐 `index.html` + 相对路径的 `./style.css` / `./app.js` 或单文件离线零外部 CDN 依赖的完整 HTML），并在后续步骤中逐步演化功能、交互和视觉质感。',
+          '2. 仅输出 JSON 对象（不要调工具），格式严格如下：',
+          '{"overview":"一句话整体架构思路","tasks":[{"title":"1. 方案与初始原型","goal":"详细说明该步落盘的文档、基础结构与初始可预览界面"},{"title":"2. 核心能力实现","goal":"..."},{"title":"3. 视觉交互与校验交付","goal":"..."}]}',
+          '',
+          `【工作区目录】${thread.cwd}`,
+          parentContext,
+          `【大任务目标】\n${requirementText}`,
+          refs?.length ? `\n【引用资料】\n${refs.map(item => `- ${item.title}: ${item.summary}`).join('\n')}` : '',
+          StudioService.docPromptBlock(doc, '附件文档'),
+        ].filter(Boolean).join('\n');
 
-      let streamedPlan = '';
-      const planOut = await this.runDeepSeek({
-        cwd: thread.cwd,
-        threadId: thread.id, projectId: thread.projectId,
-        prompt: decomposePrompt,
-        history,
-        model: thread.model,
-        disableTools: true,
-        signal: controller.signal,
-        systemPrompt: '你是 Jws Studio 的自动任务拆解总控，只输出严格 JSON（包含 overview 与 tasks 数组），不要输出多余闲聊。',
-        onEvent: ev => {
-          if (ev.kind === 'delta') {
-            streamedPlan += ev.text;
-            const st = thread.stages.find(s => s.id === 'autopilot_decompose');
-            if (st) {
-              st.liveText = '正在规划子任务与交付节奏…';
-              this.monitor.emit('thread', thread);
+        let streamedPlan = '';
+        const planOut = await this.runDeepSeek({
+          cwd: thread.cwd,
+          threadId: thread.id, projectId: thread.projectId,
+          prompt: decomposePrompt,
+          history,
+          model: thread.model,
+          images: StudioService.imagesOf(doc),
+          disableTools: true,
+          signal: controller.signal,
+          systemPrompt: '你是 Jws Studio 的自动任务拆解总控，只输出严格 JSON（包含 overview 与 tasks 数组），不要输出多余闲聊。',
+          onEvent: ev => {
+            if (ev.kind === 'delta') {
+              streamedPlan += ev.text;
+              const st = thread.stages.find(s => s.id === 'autopilot_decompose');
+              if (st) {
+                st.liveText = '正在规划子任务与交付节奏…';
+                this.monitor.emit('thread', thread);
+              }
             }
-          }
-        },
-      });
+          },
+        });
 
-      const decomposed = parseDecomposedPlan(planOut.finalResponse || streamedPlan, requirementText);
+        if (planOut.truncated) throw new IncompleteAutopilotError('任务拆解输出被截断，计划尚未完整生成，可继续执行以重新规划');
+        decomposed = parseDecomposedPlan(planOut.finalResponse || streamedPlan, requirementText);
+        thread.autopilotPlan = { ...decomposed, requirementText };
+        this.emitThread(thread);
+      }
       const stepEntries: Array<{ step: DecomposedTaskSpec; stageId: StageId; child: PipelineThread }> = [];
 
       for (let i = 0; i < decomposed.tasks.length; i++) {
         const stepSpec = decomposed.tasks[i]!;
         const stageId = `autopilot_step_${i + 1}` as StageId;
-        const child = this.createThread({
+        const priorStage = restoring ? thread.stages.find(stage => stage.id === stageId) : undefined;
+        const child = priorStage ? this.getThread(priorStage.childThreadId ?? '') : this.createThread({
           projectId: thread.projectId,
           parentId: thread.id,
           cwd: thread.cwd,
@@ -1766,8 +1877,9 @@ export class StudioService {
           mode: 'chat',
           model: thread.model,
         });
+        if (child.parentId !== thread.id || child.projectId !== thread.projectId) throw new StudioError(409, '子任务归属不一致，已停止继续');
         childList.push(child);
-        thread.stages.push({
+        if (!priorStage) thread.stages.push({
           id: stageId,
           actor: 'DeepSeek',
           title: stepSpec.title,
@@ -1808,9 +1920,20 @@ export class StudioService {
         if (controller.signal.aborted) throw new Error('任务已由用户取消');
 
         const { step, stageId, child } = stepEntries[idx]!;
+        if (restoring && thread.stages.find(stage => stage.id === stageId)?.status === 'completed') {
+          const previous = child.messages.findLast(message => message.role === 'assistant' && message.kind !== 'error' && message.kind !== 'question')?.text ?? '';
+          completedNotes.push('- ' + step.title + ': ' + previous.slice(0, 260).replace(/\s+/gu, ' '));
+          for (const message of child.messages) for (const event of message.toolEvents ?? []) {
+            if (event.status === 'done' && event.path && (event.action === 'write' || event.action === 'edit')) touchedFiles.add(event.path);
+          }
+          continue;
+        }
+        const childHistory = buildConversationHistory(child.messages);
+        child.lastError = null; child.pauseReason = null; child.interruptKind = null;
         setStage(stageId, {
           status: 'running',
           startedAt: Date.now(),
+          finishedAt: null,
           liveText: `正在推进子会话「${step.title}」…`,
         });
 
@@ -1858,6 +1981,7 @@ export class StudioService {
             cwd: child.cwd,
             threadId: child.id, projectId: child.projectId,
             prompt: stepPrompt,
+            history: childHistory,
             model: thread.model,
             signal: controller.signal,
             onEvent: ev => {
@@ -1888,6 +2012,16 @@ export class StudioService {
 
           const stepFinal = stepOut.finalResponse.trim() || childStreamed || '已完成本步骤。';
           childReply.text = stepFinal;
+          if (stepOut.truncated) {
+            const reason = '子任务「' + step.title + '」用完执行额度或输出被截断，尚未收尾；后续步骤已暂停，可继续当前子任务';
+            child.status = 'waiting_human'; child.interruptKind = 'dev_truncated'; child.pauseReason = reason; child.lastError = reason;
+            child.updatedAt = Date.now(); this.emitThread(child);
+            const partial = '0' + (idx + 2) + '-step-r' + r + '.md';
+            this.saveArtifact(thread, partial, step.title + '（未完成）', stepFinal, stageId);
+            setStage(stageId, { status: 'failed', finishedAt: Date.now(), summary: reason, artifactName: partial, liveText: undefined });
+            thread.currentStage = stageId;
+            throw new IncompleteAutopilotError(reason);
+          }
           child.status = 'completed';
           child.updatedAt = Date.now();
           this.emitThread(child);
@@ -1915,6 +2049,7 @@ export class StudioService {
           completedNotes.push(`- ${step.title}: ${stepFinal.slice(0, 260).replace(/\s+/gu, ' ')}`);
           this.emitThread(thread);
         } catch (stepErr) {
+          if (stepErr instanceof IncompleteAutopilotError) throw stepErr;
           const msg = stepErr instanceof Error ? stepErr.message : '子任务执行失败';
           childReply.kind = 'error';
           childReply.text = msg;
@@ -1930,6 +2065,7 @@ export class StudioService {
       if (finalDiff) this.monitor.emit('diff', finalDiff);
 
       thread.status = 'completed';
+      thread.pauseReason = null; thread.interruptKind = null; thread.currentStage = null;
       thread.messages.push({
         id: randomUUID(),
         role: 'assistant',
@@ -1947,7 +2083,10 @@ export class StudioService {
     } catch (error) {
       const msg = error instanceof Error ? error.message : '自动拆解执行失败';
       const aborted = controller.signal.aborted;
-      thread.status = aborted ? 'cancelled' : 'failed';
+      const incomplete = error instanceof IncompleteAutopilotError;
+      thread.status = aborted ? 'cancelled' : incomplete ? 'waiting_human' : 'failed';
+      thread.pauseReason = incomplete ? msg : null;
+      thread.interruptKind = incomplete ? 'dev_truncated' : aborted ? 'cancelled' : 'error';
       thread.lastError = msg;
       for (const st of thread.stages) {
         if (st.status === 'running' || (aborted && st.status === 'pending')) {
@@ -1969,7 +2108,7 @@ export class StudioService {
         role: 'system',
         kind: 'error',
         actor: 'Jws',
-        title: aborted ? '已中止自动拆解' : '自动拆解中断',
+        title: aborted ? '已中止自动拆解' : incomplete ? '自动拆解未收尾 · 可继续执行' : '自动拆解中断',
         text: msg,
         createdAt: Date.now(),
       });
@@ -2035,7 +2174,7 @@ export class StudioService {
       this.monitor.emit('thread', thread);
     };
 
-    const prepareNextAutoRound = (reviewActor: 'Antigravity' | 'Codex', reviewText: string): string | null => {
+    const prepareNextAutoRound = (reviewActor: 'Antigravity' | 'Codex' | 'Trae', reviewText: string): string | null => {
       const autoCfg = thread.autoAdvance ?? resolveAutoAdvance(thread.mode);
       const fp = reviewFingerprint(reviewText);
       if (thread.lastReviewFingerprint && thread.lastReviewFingerprint === fp) {
@@ -2091,7 +2230,7 @@ export class StudioService {
       thread.round += 1;
       thread.reviewDecision = null;
       thread.pauseReason = null;
-      const nextStages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode);
+      const nextStages = buildStages(thread.mode === 'chat' ? 'pipeline' : thread.mode, this.config.traeReview, this.config.devAgent);
       const nextPlan = nextStages.find(s => s.id === 'codex_plan');
       if (nextPlan) {
         nextPlan.status = 'skipped';
@@ -2158,7 +2297,7 @@ export class StudioService {
           '## 需求正文',
           currentReq,
           currentRefs?.length ? `\n## 引用资料\n${currentRefs.map(item => `### ${item.title}\n${item.summary}`).join('\n\n')}` : '',
-          currentDoc ? `\n## 附件: ${currentDoc.name}\n${currentDoc.content}` : '',
+          StudioService.docPromptBlock(currentDoc, '附件'),
         ].filter(Boolean).join('\n');
         this.saveArtifact(thread, `01-requirement-r${r}.md`, `第 ${r} 轮需求原文`, reqMd);
 
@@ -2230,13 +2369,19 @@ export class StudioService {
         let devText = '';
         let diffAfterDev: WorkspaceDiff;
 
-        // 仅重跑验收：代码已开发完成，不得再次调用 DeepSeek 改动工作区。
+        // 开发阶段由谁执行：以建线程时生成的阶段表为准（trae_dev / deepseek_dev），
+        // 避免运行中改配置后产物归属与阶段对不上。
+        const devStageId = devStageIdOf(thread.stages);
+        const devActor = devStageId === 'trae_dev' ? 'Trae' : 'DeepSeek';
+        const useTraeDev = devStageId === 'trae_dev' && Boolean(this.runners.runTrae);
+
+        // 仅重跑验收：代码已开发完成，不得再次调用开发 agent 改动工作区。
         if (reviewOnly) {
-          setStage('deepseek_dev', {
+          setStage(devStageId, {
             status: 'skipped',
             summary: '沿用上一轮已完成的开发结果，仅重跑独立验收',
           });
-          const prevDev = thread.artifacts.findLast(a => a.stageId === 'deepseek_dev');
+          const prevDev = thread.artifacts.findLast(a => a.stageId === devStageId);
           if (prevDev) {
             try {
               devText = this.readArtifact(thread.id, prevDev.name).content;
@@ -2245,10 +2390,10 @@ export class StudioService {
           diffAfterDev = await collectWorkspaceDiff(thread.cwd, controller.signal, { baseline: thread.gitBaseline ?? null });
           this.monitor.emit('diff', diffAfterDev);
         } else {
-        setStage('deepseek_dev', { status: 'running', startedAt: Date.now(), liveText: '正在启动 DeepSeek 开发实现…' });
+        setStage(devStageId, { status: 'running', startedAt: Date.now(), liveText: useTraeDev ? '正在启动 Trae Agent 开发实现…' : '正在启动 DeepSeek 开发实现…' });
         const liveToolEvents: NonNullable<ThreadMessage['toolEvents']> = [];
         const devPrompt = [
-          `你现在担任【阶段 2/3：DeepSeek 工程实现者】。工作区目录：${thread.cwd}。`,
+          `你现在担任【阶段 2/3：${devActor} 工程实现者】。工作区目录：${thread.cwd}。`,
           currentIsRework
             ? '这是一次根据独立验收意见发起的【返工修复】。请针对问题逐项修复并重新运行测试，只报告真实执行过的命令结果。'
             : '请严格按照 Codex 制定的实施计划落盘修改代码，并在修改完成后运行相关的构建与测试验证，最后汇总改了哪些文件以及验证结果。',
@@ -2259,19 +2404,76 @@ export class StudioService {
 
         const onDeepSeekEvent = (ev: Parameters<NonNullable<Parameters<PipelineRunners['runDeepSeek']>[0]['onEvent']>>[0]) => {
           if (ev.kind === 'tool_start' || ev.kind === 'tool_done') {
-            pushStageLive('deepseek_dev', ev.text, liveToolEvents, ev);
+            pushStageLive(devStageId, ev.text, liveToolEvents, ev);
           } else if (ev.kind === 'delta' && ev.text.trim()) {
-            const st = thread.stages.find(s => s.id === 'deepseek_dev');
+            const st = thread.stages.find(s => s.id === devStageId);
             if (st) {
               st.liveText = ev.text.trim().slice(-200);
               this.monitor.emit('thread', thread);
             }
           } else if (ev.kind === 'status') {
-            pushStageLive('deepseek_dev', ev.text);
+            pushStageLive(devStageId, ev.text);
           }
         };
 
-        let devOut = await this.runDeepSeek({
+        let devOut: Awaited<ReturnType<PipelineRunners['runDeepSeek']>> | null = null;
+        let devFile = '';
+        // 声明在分支之外：收尾判定要在两个开发分支之后统一读取。
+        let devContinuations = 0;
+
+        if (useTraeDev) {
+          // Trae Agent 承担开发：它自己是完整 agent（读写文件 + 跑命令），
+          // 没有 DeepSeek runner 那套「工具步数续接」概念，一次调用即为整轮。
+          setStage(devStageId, { liveText: 'Trae Agent 正在按计划落盘实现并验证…' });
+          const traeDevEvents: NonNullable<ThreadMessage['toolEvents']> = [];
+          try {
+            devText = await this.runners.runTrae!({
+              cwd: thread.cwd,
+              prompt: devPrompt,
+              role: 'dev',
+              threadId: thread.id,
+              projectId: thread.projectId,
+              domainId: 'code',
+              signal: controller.signal,
+              onProgress: line => {
+                pushStageLive(devStageId, line);
+              },
+              onEvent: ev => {
+                pushStageLive(devStageId, ev.text, traeDevEvents, ev);
+              },
+            });
+          } catch (err) {
+            if (controller.signal.aborted || err instanceof TrafficBudgetError) throw err;
+            const detail = err instanceof Error ? err.message : String(err);
+            const reason = `Trae Agent 未能完成本轮开发，未产出可验收的代码：${detail}`.slice(0, 1800);
+            setStage(devStageId, {
+              status: 'failed',
+              finishedAt: Date.now(),
+              summary: '开发 agent 异常退出，本轮未产出代码',
+              liveText: undefined,
+            });
+            thread.status = 'waiting_human';
+            thread.interruptKind = 'dev_tool_failure';
+            thread.currentStage = devStageId;
+            thread.pauseReason = reason;
+            thread.lastError = reason;
+            thread.messages.push({
+              id: randomUUID(),
+              role: 'system',
+              kind: 'error',
+              actor: 'Jws',
+              title: 'Trae 开发异常 · 等待人工介入',
+              text: reason,
+              createdAt: Date.now(),
+            });
+            this.emitThread(thread);
+            return;
+          }
+          devText = devText.trim() || 'Trae Agent 已完成本轮开发执行。';
+          devFile = `03-trae-dev-r${r}.md`;
+          liveToolEvents.push(...traeDevEvents);
+        } else {
+        devOut = await this.runDeepSeek({
           cwd: thread.cwd,
           prompt: devPrompt,
           history: currentHistory,
@@ -2279,17 +2481,17 @@ export class StudioService {
           threadId: thread.id,
           projectId: thread.projectId,
           domainId: 'code',
+          images: StudioService.imagesOf(currentDoc),
           signal: controller.signal,
           onEvent: onDeepSeekEvent,
         });
         const devParts: string[] = [devOut.finalResponse.trim() || 'DeepSeek 已完成本轮开发执行。'];
 
-        let devContinuations = 0;
-        while (devOut.truncated && devContinuations < 2) {
+        while (devOut.truncated && devOut.stopReason !== 'step_limit' && devContinuations < 2) {
           if (controller.signal.aborted) throw new Error('任务已取消');
           this.traffic.assertBudget(thread.id, autoCfg.tokenBudget);
           devContinuations += 1;
-          setStage('deepseek_dev', {
+          setStage(devStageId, {
             liveText: `DeepSeek 工具步数已满，正在自动续接第 ${devContinuations} 次收尾…`,
           });
           const continuePrompt = [
@@ -2314,8 +2516,10 @@ export class StudioService {
         }
 
         devText = devParts.join('\n\n');
-        const devFile = `03-deepseek-dev-r${r}.md`;
-        this.saveArtifact(thread, devFile, `DeepSeek 开发交付 (R${r})`, devText, 'deepseek_dev');
+        devFile = `03-deepseek-dev-r${r}.md`;
+        }
+
+        this.saveArtifact(thread, devFile, `${devActor} 开发交付 (R${r})`, devText, devStageId);
 
         diffAfterDev = await collectWorkspaceDiff(thread.cwd, controller.signal, { baseline: thread.gitBaseline ?? null });
         this.monitor.emit('diff', diffAfterDev);
@@ -2330,18 +2534,20 @@ export class StudioService {
         thread.reviewedHashes = Object.fromEntries(thread.reviewedPaths.map(path => [path, reviewedHashes[path]!]));
 
         // 续接耗尽后仍处于截断状态：本轮开发并未真正收尾，不得标记完成，也不得进入验收。
-        if (devOut.truncated) {
-          const reason = `DeepSeek 连续 ${devContinuations} 次自动续接后仍未完成本轮开发（工具步数或模型输出被截断），已暂停等待人工介入`;
-          setStage('deepseek_dev', {
+        // Trae 分支没有续接概念，devOut 恒为 null，此判定天然不成立。
+        if (devOut?.truncated) {
+          const usedContinuations = devContinuations + (devOut.continuationsUsed ?? 0);
+          const reason = `${devActor} 连续 ${usedContinuations} 次自动续接后仍未完成本轮开发（执行轮次或模型输出被截断），已暂停等待人工介入`;
+          setStage(devStageId, {
             status: 'failed',
             finishedAt: Date.now(),
-            summary: `续接 ${devContinuations} 次后仍被截断，未完成`,
+            summary: `续接 ${usedContinuations} 次后仍被截断，未完成`,
             artifactName: devFile,
             liveText: undefined,
           });
           thread.status = 'waiting_human';
           thread.interruptKind = 'dev_truncated';
-          thread.currentStage = 'deepseek_dev';
+          thread.currentStage = devStageId;
           thread.pauseReason = reason;
           thread.lastError = reason;
           thread.messages.push({
@@ -2358,7 +2564,7 @@ export class StudioService {
           return;
         }
 
-        setStage('deepseek_dev', {
+        setStage(devStageId, {
           status: 'completed',
           finishedAt: Date.now(),
           summary: `工作区共 ${diffAfterDev.totalFiles} 个变更文件，本轮可归属 ${thread.reviewedPaths.length} 个 (+${diffAfterDev.totalAdditions} -${diffAfterDev.totalDeletions})`,
@@ -2536,6 +2742,168 @@ export class StudioService {
           currentRefs = undefined;
           currentIsRework = true;
           continue;
+        }
+
+        // 第四道独立验收（Trae Agent CLI）：只在配置开启时执行，Antigravity 已通过后再复核一次。
+        if (this.config.traeReview) {
+          const runTrae = this.runners.runTrae;
+          if (!runTrae) {
+            setStage('trae_review', {
+              status: 'skipped',
+              finishedAt: Date.now(),
+              summary: '当前 runner 未实现 Trae Agent，已跳过该阶段',
+              liveText: undefined,
+              liveLogs: undefined,
+              toolEvents: undefined,
+            });
+          } else {
+            this.traffic.assertBudget(thread.id, autoCfg.tokenBudget);
+            setStage('trae_review', {
+              status: 'running',
+              startedAt: Date.now(),
+              liveText: 'Trae Agent 正在进行第四道独立复核…',
+              liveLogs: ['Trae Agent 正在进行第四道独立复核…'],
+              toolEvents: [],
+            });
+            const traeToolEvents: NonNullable<ThreadMessage['toolEvents']> = [];
+            let traeOut = '';
+            let traeFailure: string | null = null;
+            const traePrompt = `${reviewPrompt}\n\n（说明：以上为 Antigravity 初验通过后的第四道独立复核，请你以自己的工具独立核对代码与需求，从不同视角查找遗漏问题。）`;
+            for (let attempt = 1; attempt <= 2; attempt += 1) {
+              try {
+                traeOut = await runTrae.call(this.runners, {
+                  cwd: thread.cwd,
+                  prompt: traePrompt,
+                  role: 'review',
+                  threadId: thread.id,
+                  projectId: thread.projectId,
+                  domainId: 'code',
+                  signal: controller.signal,
+                  onProgress: line => {
+                    pushStageLive('trae_review', line);
+                  },
+                  onEvent: ev => {
+                    pushStageLive('trae_review', ev.text, traeToolEvents, ev);
+                  },
+                });
+                traeFailure = null;
+                break;
+              } catch (err) {
+                if (controller.signal.aborted || err instanceof TrafficBudgetError) throw err;
+                traeFailure = err instanceof Error ? err.message : String(err);
+                if (attempt < 2) {
+                  setStage('trae_review', { liveText: `Trae 复核异常，正在重试（第 ${attempt + 1} 次）…` });
+                }
+              }
+            }
+
+            if (traeFailure) {
+              const reason = `Trae Agent 复核连续 2 次异常，未取得有效结论：${traeFailure}`;
+              setStage('trae_review', {
+                status: 'failed',
+                finishedAt: Date.now(),
+                summary: '复核工具故障，未取得复核结论',
+                liveText: undefined,
+                liveLogs: undefined,
+                toolEvents: undefined,
+              });
+              thread.status = 'waiting_human';
+              thread.interruptKind = 'review_tool_failure';
+              thread.currentStage = 'trae_review';
+              thread.pauseReason = reason;
+              thread.lastError = reason;
+              thread.messages.push({
+                id: randomUUID(),
+                role: 'system',
+                kind: 'error',
+                actor: 'Jws',
+                title: 'Trae 复核工具故障 · 等待人工介入',
+                text: reason,
+                createdAt: Date.now(),
+              });
+              this.emitThread(thread);
+              return;
+            }
+
+            const traeDecision = parseReviewDecision(traeOut);
+            const traeFile = `05-trae-review-r${r}.md`;
+            this.saveArtifact(thread, traeFile, `Trae Agent 复核报告 (R${r})`, traeOut, 'trae_review');
+
+            if (traeDecision === 'UNKNOWN') {
+              const reason = 'Trae Agent 未在最后一行给出明确的 DECISION: PASS / DECISION: REWORK 判定，无法确认复核结论';
+              setStage('trae_review', {
+                status: 'failed',
+                finishedAt: Date.now(),
+                decision: 'UNKNOWN',
+                summary: '复核结论不明确（缺少末行判定标记）',
+                artifactName: traeFile,
+                liveText: undefined,
+                liveLogs: undefined,
+                toolEvents: undefined,
+              });
+              thread.status = 'waiting_human';
+              thread.interruptKind = 'review_unknown';
+              thread.currentStage = 'trae_review';
+              thread.pauseReason = reason;
+              thread.lastError = reason;
+              thread.messages.push({
+                id: randomUUID(),
+                role: 'assistant',
+                kind: 'stage_result',
+                actor: 'Trae',
+                title: 'Trae 复核结论不明确 · 等待人工判定',
+                text: traeOut,
+                decision: 'UNKNOWN',
+                artifactName: traeFile,
+                createdAt: Date.now(),
+              });
+              this.emitThread(thread);
+              return;
+            }
+
+            setStage('trae_review', {
+              status: traeDecision === 'PASS' ? 'completed' : 'failed',
+              finishedAt: Date.now(),
+              decision: traeDecision,
+              summary: traeDecision === 'PASS' ? 'Trae Agent 独立复核通过' : 'Trae Agent 要求返工修改',
+              artifactName: traeFile,
+              liveText: undefined,
+              liveLogs: undefined,
+              toolEvents: undefined,
+            });
+            thread.messages.push({
+              id: randomUUID(),
+              role: 'assistant',
+              kind: 'stage_result',
+              actor: 'Trae',
+              title: `Trae Agent 复核结果：${traeDecision === 'PASS' ? '通过' : '需要返工'}`,
+              text: traeOut,
+              decision: traeDecision,
+              artifactName: traeFile,
+              ...(traeToolEvents.length > 0 ? { toolEvents: traeToolEvents.slice(0, 40) } : {}),
+              createdAt: Date.now(),
+            });
+
+            if (traeDecision !== 'PASS') {
+              void this.brain?.remember({
+                scopeType: 'project',
+                scopeId: thread.projectName,
+                kind: 'lesson',
+                title: `${thread.title} · R${r} Trae 复核返工教训`,
+                content: traeOut.slice(0, 1200),
+                tags: ['rework', 'trae'],
+                sourceRefs: [{ sourceType: 'studio', path: thread.cwd, recordId: thread.id, at: Date.now() }],
+              }).catch(() => {});
+              const nextPrompt = prepareNextAutoRound('Trae', traeOut);
+              if (!nextPrompt) return;
+              currentReq = nextPrompt;
+              currentHistory = buildConversationHistory(thread.messages);
+              currentDoc = undefined;
+              currentRefs = undefined;
+              currentIsRework = true;
+              continue;
+            }
+          }
         }
 
         if (thread.mode === 'major') {

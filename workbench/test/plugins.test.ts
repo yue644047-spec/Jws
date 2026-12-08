@@ -135,7 +135,7 @@ test('plugin factory HTTP routes create, toggle and delete generated plugins', a
   const body = { id: 'http_docs', name: '项目文档', description: '检索文档', template: 'workspace_search', pattern: '**/*.md' };
   const send = (url: string, method: string, value?: unknown) => fetch(url, { method, headers: { 'content-type': 'application/json' }, ...(value ? { body: JSON.stringify(value) } : {}) });
   const initial = await fetch(endpoint); assert.equal(initial.status, 200);
-  assert.equal((await initial.json() as { plugins: unknown[] }).plugins.length, 10);
+  assert.equal((await initial.json() as { plugins: unknown[] }).plugins.length, 11);
   assert.equal((await send(endpoint, 'POST', body)).status, 201);
   assert.equal((await send(endpoint, 'POST', body)).status, 409);
   assert.equal((await send(endpoint + '/http_docs', 'PATCH', { enabled: 'false' })).status, 400);
@@ -143,6 +143,61 @@ test('plugin factory HTTP routes create, toggle and delete generated plugins', a
   assert.equal((await send(endpoint + '/workspace', 'DELETE')).status, 400);
   assert.equal((await send(endpoint + '/http_docs', 'DELETE')).status, 200);
   assert.equal((await send(endpoint + '/http_docs', 'DELETE')).status, 404);
+});
+
+test('local marketplace installs curated presets, prevents duplicates and exports portable packages', async t => {
+  const { cwd, config } = fixture(t);
+  mkdirSync(join(cwd, 'docs')); writeFileSync(join(cwd, 'docs', 'market.md'), 'market-proof');
+  const factory = new AgentPluginFactory(config, () => null);
+  const market = factory.marketplace();
+  assert.ok(market.items.length >= 10);
+  assert.ok(market.categories.some(item => item.id === 'check'));
+  assert.equal(market.items.find(item => item.id === 'docs_search')?.installedId, null);
+  const snapshot = factory.installMarket('docs_search');
+  const installed = snapshot.plugins.find(plugin => plugin.id === 'market_docs_search')!;
+  assert.equal(installed.source, 'docs_search');
+  assert.equal(factory.marketplace().items.find(item => item.id === 'docs_search')?.installedId, 'market_docs_search');
+  assert.match((await factory.registry({ cwd }).execute('plugin_market_docs_search', '{"input":"market-proof"}')).output, /market-proof/);
+  assert.throws(() => factory.installMarket('docs_search'), /已安装/);
+  assert.throws(() => factory.installMarket('missing_preset'), /不存在/);
+  const pkg = factory.exportPackage('market_docs_search');
+  assert.equal(pkg.format, 'jws-plugin'); assert.equal(pkg.version, 1); assert.equal(pkg.plugin.source, 'docs_search');
+  assert.throws(() => factory.exportPackage('workspace'), /自建插件/);
+  factory.remove('market_docs_search');
+  assert.equal(factory.marketplace().items.find(item => item.id === 'docs_search')?.installedId, null);
+  assert.throws(() => factory.importPackage({ ...pkg, format: 'other' }), /插件包/);
+  assert.throws(() => factory.importPackage({ ...pkg, plugin: { ...pkg.plugin, id: 'workspace' } }), /内置插件重名/);
+  assert.throws(() => factory.importPackage({ ...pkg, plugin: { ...pkg.plugin, path: '../' } }), /越过/);
+  const imported = factory.importPackage(pkg);
+  const restored = imported.plugins.find(plugin => plugin.id === 'market_docs_search')!;
+  assert.equal(restored.source, null, '导入包不应跨设备恢复市场来源');
+  assert.equal(factory.marketplace().items.find(item => item.id === 'docs_search')?.installedId, null);
+  assert.throws(() => factory.importPackage(pkg), /已存在/);
+  factory.setEnabled('factory', false);
+  assert.throws(() => factory.installMarket('web_reader'), /启用插件工厂/);
+});
+
+test('marketplace HTTP routes list, install, export and import plugin packages', async t => {
+  const h = await harness(t, () => finalReply());
+  const send = (url: string, method: string, value?: unknown) => fetch(url, { method, headers: { 'content-type': 'application/json' }, ...(value ? { body: JSON.stringify(value) } : {}) });
+  const marketResponse = await fetch(h.origin + '/api/studio/plugins/market');
+  assert.equal(marketResponse.status, 200);
+  const market = await marketResponse.json() as { items: Array<{ id: string; installedId: string | null }>; categories: Array<{ id: string }> };
+  assert.ok(market.items.some(item => item.id === 'docs_search' && item.installedId === null));
+  assert.equal(market.categories.length, 5);
+  assert.equal((await send(h.origin + '/api/studio/plugins/market/missing_preset/install', 'POST')).status, 404);
+  const installed = await send(h.origin + '/api/studio/plugins/market/docs_search/install', 'POST');
+  assert.equal(installed.status, 201);
+  assert.equal(((await installed.json()) as { plugins: Array<{ id: string; source: string | null }> }).plugins.find(plugin => plugin.id === 'market_docs_search')?.source, 'docs_search');
+  assert.equal((await send(h.origin + '/api/studio/plugins/market/docs_search/install', 'POST')).status, 409);
+  const exported = await fetch(h.origin + '/api/studio/plugins/market_docs_search/export');
+  assert.equal(exported.status, 200);
+  const pkg = await exported.json() as { format: string; plugin: { id: string } };
+  assert.equal(pkg.format, 'jws-plugin'); assert.equal(pkg.plugin.id, 'market_docs_search');
+  assert.equal((await send(h.origin + '/api/studio/plugins/market_docs_search/export', 'POST')).status, 404);
+  assert.equal((await send(h.origin + '/api/studio/plugins/market_docs_search', 'DELETE')).status, 200);
+  assert.equal((await send(h.origin + '/api/studio/plugins/import', 'POST', pkg)).status, 201);
+  assert.equal((await send(h.origin + '/api/studio/plugins/import', 'POST', { format: 'jws-plugin', version: 2, plugin: pkg.plugin })).status, 400);
 });
 
 test('knowledge plugin keeps the trusted project scope and reuses the injected brain', async t => {
@@ -194,7 +249,12 @@ test('interactive question pauses API calls, accepts an explicit answer once and
   assert.equal(thread.status, 'completed');
   assert.equal(thread.question?.status, 'answered');
   assert.ok(h.payloads[1]?.messages.some(message => message.role === 'tool' && message.content?.includes('保留原始文件')));
-  assert.ok(thread.messages.some(message => message.role === 'user' && message.text.includes('【交互问答】')));
+  const askedIndex = thread.messages.findIndex(message => message.kind === 'question' && message.text.includes('要处理哪个范围'));
+  const answeredIndex = thread.messages.findIndex(message => message.role === 'user' && message.text.includes('保留原始文件'));
+  assert.ok(askedIndex >= 0, '提问应作为独立消息落地');
+  assert.equal(thread.messages[askedIndex]?.id, thread.question?.id);
+  assert.equal(thread.messages[askedIndex]?.title, '交互问答');
+  assert.ok(answeredIndex > askedIndex, '回答消息必须排在提问消息之后');
 });
 
 test('cancelling a pending question stops the agent and rejects stale answers', async t => {
@@ -207,6 +267,8 @@ test('cancelling a pending question stops the agent and rejects stale answers', 
   await until(() => thread.messages.some(message => message.kind === 'error'));
   assert.equal(thread.question?.status, 'cancelled');
   assert.equal(thread.status, 'cancelled');
+  assert.ok(thread.messages.some(message => message.kind === 'question' && String(message.title).includes('未回答')));
+  assert.ok(!thread.messages.some(message => message.role === 'user' && message.text.startsWith('回答：')));
   assert.equal(h.payloads.length, 1);
   assert.throws(() => h.studio.answerQuestion(thread.id, questionId, { text: '迟到回答' }), error => error instanceof AgentPluginError && error.status === 409);
 });
@@ -240,6 +302,7 @@ test('restart marks a pending question interrupted and chat resume asks again wi
   h.cleanup.push(() => { for (const item of restarted.listThreads()) if (item.status === 'running') restarted.cancelThread(item.id); monitor.dispose(); });
   const restored = restarted.getThread(thread.id);
   assert.equal(restored.question?.status, 'interrupted');
+  assert.ok(restored.messages.some(message => message.kind === 'question' && String(message.title).includes('服务重启')));
   assert.equal(restored.status, 'cancelled');
   assert.throws(() => restarted.answerQuestion(thread.id, restored.question!.id, { text: '旧问题回答' }), /服务重启/);
   restarted.resumeThread(thread.id);

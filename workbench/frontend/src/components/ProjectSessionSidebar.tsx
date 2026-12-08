@@ -1,5 +1,23 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { PipelineThread, ProjectInfo, StudioProject } from '../types';
+
+/** 边栏宽度：默认 268px，可在 220–380px 之间拖动，结果记在本机。 */
+const SIDEBAR_WIDTH_KEY = 'jws-sidebar-width';
+const SIDEBAR_MIN_WIDTH = 220;
+const SIDEBAR_MAX_WIDTH = 380;
+const SIDEBAR_DEFAULT_WIDTH = 268;
+
+function clampSidebarWidth(value: number): number {
+  const viewportLimit = Math.max(SIDEBAR_MIN_WIDTH, window.innerWidth - 760);
+  const upper = Math.min(SIDEBAR_MAX_WIDTH, viewportLimit);
+  return Math.round(Math.min(upper, Math.max(SIDEBAR_MIN_WIDTH, value)));
+}
+
+function readStoredSidebarWidth(): number {
+  if (typeof window === 'undefined') return SIDEBAR_DEFAULT_WIDTH;
+  const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+  return Number.isFinite(saved) && saved > 0 ? clampSidebarWidth(saved) : SIDEBAR_DEFAULT_WIDTH;
+}
 
 interface Props {
   studioProjects: StudioProject[];
@@ -48,6 +66,59 @@ export function ProjectSessionSidebar({
   onTogglePinThread,
   onDeleteThread,
 }: Props) {
+  const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth);
+  const [resizing, setResizing] = useState(false);
+  const [narrowViewport, setNarrowViewport] = useState(() => window.innerWidth <= 900);
+  const dragOrigin = useRef<{ x: number; width: number } | null>(null);
+
+  useEffect(() => {
+    const handleViewportResize = () => {
+      setNarrowViewport(window.innerWidth <= 900);
+      setSidebarWidth(current => clampSidebarWidth(current));
+    };
+    window.addEventListener('resize', handleViewportResize);
+    return () => window.removeEventListener('resize', handleViewportResize);
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('sidebar-resizing', resizing);
+    return () => { document.body.classList.remove('sidebar-resizing'); };
+  }, [resizing]);
+
+  const commitSidebarWidth = (next: number) => {
+    const clamped = clampSidebarWidth(next);
+    setSidebarWidth(clamped);
+    try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)); } catch { /* 隐私模式下忽略 */ }
+  };
+
+  const beginResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragOrigin.current = { x: event.clientX, width: sidebarWidth };
+    setResizing(true);
+  };
+
+  const moveResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const origin = dragOrigin.current;
+    if (!origin) return;
+    setSidebarWidth(clampSidebarWidth(origin.width + (event.clientX - origin.x)));
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragOrigin.current) return;
+    dragOrigin.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setResizing(false);
+    setSidebarWidth(current => {
+      const clamped = clampSidebarWidth(current);
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)); } catch { /* 隐私模式下忽略 */ }
+      return clamped;
+    });
+  };
+
   const [filterText, setFilterText] = useState('');
   const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
   const [collapsedNodes, setCollapsedNodes] = useState<Record<string, boolean>>({});
@@ -258,7 +329,12 @@ export function ProjectSessionSidebar({
   };
 
   return (
-    <aside className="thread-sidebar" aria-label="项目与会话" id="project-session-sidebar">
+    <aside
+      className={`thread-sidebar${resizing ? ' resizing' : ''}`}
+      aria-label="项目与会话"
+      id="project-session-sidebar"
+      style={narrowViewport ? undefined : { width: sidebarWidth }}
+    >
       <div className="sidebar-top">
         <div className="sidebar-actions-row">
           <button
@@ -531,6 +607,38 @@ export function ProjectSessionSidebar({
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {!narrowViewport && (
+        <div
+          className={`sidebar-resizer${resizing ? ' dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整项目与会话栏宽度"
+          aria-valuenow={sidebarWidth}
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
+          aria-valuemax={SIDEBAR_MAX_WIDTH}
+          tabIndex={0}
+          title="拖动调整宽度 · 双击复位"
+          onPointerDown={beginResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onDoubleClick={() => commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              commitSidebarWidth(sidebarWidth - 16);
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              commitSidebarWidth(sidebarWidth + 16);
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+            }
+          }}
+        >
+          {resizing && <span className="sidebar-width-badge">{sidebarWidth}px</span>}
         </div>
       )}
     </aside>

@@ -1,6 +1,6 @@
 # Jws
 
-已开始将个人 DSH 扩展拆为可单独运行的 [独立工具包](toolbox/README.md)：首批包含文本压缩、Word/Excel 取文、记忆召回文本、圆桌协作规划和工单流转，提供 CLI 与 MCP stdio 入口，零第三方依赖。完整模块清单和仍需脱离 DSH 的部分见 [工具拆分说明](docs/dsh-tools-extraction.md)。
+最新工程架构以 [电脑端工作台工程架构方案（v0.7）](docs/system-design-v0.7.md)、[V1.0 大版本路线图与物联网演进方案](docs/roadmap-v1.0.md)、[总体架构实施计划与量化进度（Plan）](docs/PLAN.md) 与 [可交互架构图](diagrams/system-architecture/index.html) 为准；底层端口与数据归属约束见 [系统总体架构 v3](docs/system-design-v3.md)，v4 同心工作流参考见 [系统总体架构 v4](docs/system-design-v4.md)，DSH 工具拆分背景见 [工具拆分说明](docs/dsh-tools-extraction.md)。
 
 电脑端 **0.10.0**、安卓 **0.3.0** 新增手机提醒通道：一次加密配对，自动重连，离线保留提醒，并区分「待发送」「手机系统已发布」「已打开」。币圈预警与临近事项均可下发；电脑与手机共用原静默和提醒额度。电脑工作台「手机提醒」可配置已有公网 HTTPS 入口、生成配对文件、发送测试和核对回执。当前采用安卓常驻连接，未接入厂商推送或云账号；OPPO 真机送达与公网入口需在部署时验收。具体操作见 [安卓说明](android/README.md#接收电脑提醒030)。
 
@@ -72,8 +72,8 @@ pnpm run build:frontend
 
 也可以进入 `hub` 后执行 `npm start`。首次启动自动生成 `hub/config.json`，其中 `token` 是手机需要填写的接收密钥。配置和数据已排除在源码提交之外，日志不打印密钥。
 
-- 默认端口：`7788`。
-- 电脑工作台：[http://127.0.0.1:7787](http://127.0.0.1:7787)，只接受本机访问，无需在浏览器填写密钥。左侧「币圈 Agent」看宏观研判、证据和预警，原有 OKX 现价和规则保留在折叠区；「协作」页可以分派一条交办并查看任务树。
+- Hub 默认端口：`7788`（供手机与本机接口访问，需 Bearer Token）。
+- 个人工作台地址：由 `pnpm start` 在 `127.0.0.1` 上动态分配随机端口，并在启动日志 `__JWS_WORKBENCH_URL__` 中输出（也可用 `--port` 固定）；[http://127.0.0.1:7787](http://127.0.0.1:7787) 为 Hub 自带的遗留静态看板，仅作本机健康与旧版入口参考。
 - 健康检查：`http://127.0.0.1:7788/api/health`。
 - 原始数据与归档：`hub/data/raw/`、`hub/data/items/`。
 - 事项状态与导出：`hub/data/assistant/`；协作状态、记忆和产物：`hub/data/runtime/`；行情状态与快照：`hub/data/external/`；币圈报告和复盘：`hub/data/crypto/`。

@@ -1,11 +1,13 @@
 {
   "name": "jws-workbench",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Jws Studio 独立工作台：Hub 数据底座 + Codex / DeepSeek / Antigravity 协作 + 实时热更新宿主",
   "scripts": {
     "start": "node start.mjs",
-    "dev": "node start.mjs --dev",
+    "dev": "node --watch start.mjs --dev",
+    "dev:once": "node start.mjs --dev",
     "sync": "node sync-dist.mjs",
     "test": "node --test --test-force-exit test/*.test.ts test/host.test.mjs"
   }

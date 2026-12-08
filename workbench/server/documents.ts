@@ -7,6 +7,34 @@ import type { AttachedDocument } from './types.ts';
 const requireHere = createRequire(import.meta.url);
 const MAX_BYTES = 500_000;
 const MAX_TEXT = 100_000;
+/** 图片单独放宽到 4 MB，并保留原始 base64 供多模态模型直接读取。 */
+const MAX_IMAGE_BYTES = 4_000_000;
+const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif'] as const;
+const IMAGE_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+/** 校验图片魔数，避免把任意二进制文件伪装成图片送进多模态接口。 */
+function sniffImageMime(bytes: Buffer, expected: string): boolean {
+  const head = bytes.subarray(0, 12);
+  if (expected === 'image/png') {
+    return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+  }
+  if (expected === 'image/jpeg') {
+    return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  if (expected === 'image/gif') {
+    return head.length >= 6 && head.subarray(0, 3).toString('latin1') === 'GIF';
+  }
+  if (expected === 'image/webp') {
+    return head.length >= 12 && head.subarray(0, 4).toString('latin1') === 'RIFF' && head.subarray(8, 12).toString('latin1') === 'WEBP';
+  }
+  return false;
+}
 
 function findPackageRoot(pkgName: string, searchBases: readonly string[]): string | null {
   for (const base of searchBases) {
@@ -38,20 +66,39 @@ export async function parseInputDocument(
     throw new Error('需求文档名称无效');
   }
   const ext = extname(name).toLowerCase();
-  if (!['.md', '.markdown', '.txt', '.json', '.csv', '.docx', '.pdf'].includes(ext)) {
-    throw new Error('仅支持 Markdown、TXT、JSON、CSV、Word (.docx) 或 PDF 文档');
+  const isImage = (IMAGE_EXTS as readonly string[]).includes(ext);
+  if (!isImage && !['.md', '.markdown', '.txt', '.json', '.csv', '.docx', '.pdf'].includes(ext)) {
+    throw new Error('仅支持 Markdown、TXT、JSON、CSV、Word (.docx)、PDF 或图片 (PNG/JPG/WEBP/GIF)');
   }
+  const byteLimit = isImage ? MAX_IMAGE_BYTES : MAX_BYTES;
+  const sizeHint = isImage ? '4 MB' : '500 KB';
   if (
     typeof base64 !== 'string' ||
     !base64 ||
-    base64.length > Math.ceil(MAX_BYTES / 3) * 4 + 4 ||
+    base64.length > Math.ceil(byteLimit / 3) * 4 + 4 ||
     !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64)
   ) {
-    throw new Error('需求文档为空或超过 500 KB');
+    throw new Error(`需求文档为空或超过 ${sizeHint}`);
   }
   const bytes = Buffer.from(base64, 'base64');
-  if (!bytes.length || bytes.length > MAX_BYTES) {
-    throw new Error('需求文档为空或超过 500 KB');
+  if (!bytes.length || bytes.length > byteLimit) {
+    throw new Error(`需求文档为空或超过 ${sizeHint}`);
+  }
+
+  if (isImage) {
+    const mime = IMAGE_MIME[ext]!;
+    if (!sniffImageMime(bytes, mime)) {
+      throw new Error('图片内容与扩展名不匹配，请确认文件未损坏');
+    }
+    return {
+      name: name.trim(),
+      content: '',
+      characters: 0,
+      kind: 'image',
+      mime,
+      base64,
+      bytes: bytes.length,
+    };
   }
 
   let content = '';
@@ -109,5 +156,5 @@ export async function parseInputDocument(
   const trimmed = content.trim();
   if (!trimmed) throw new Error('需求文档内容为空');
   if (trimmed.length > MAX_TEXT) throw new Error('需求文档超过 100000 字');
-  return { name: name.trim(), content: trimmed, characters: trimmed.length };
+  return { name: name.trim(), content: trimmed, characters: trimmed.length, kind: 'text' };
 }

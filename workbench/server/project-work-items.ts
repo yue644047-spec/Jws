@@ -5,6 +5,7 @@ import { atomicWrite } from '../../hub/src/atomic.ts';
 import { ProjectManagerError } from './project-manager.ts';
 import { confineWorkspacePath } from './workspace-assets.ts';
 import { parseProjectWorkPlan, projectWorkPlanFingerprint } from './project-work-plan.ts';
+import { isDevStageId } from './dev-stage.ts';
 import type { PipelineThread, StudioProject } from './types.ts';
 import type {
   ProjectDeliveryEvidence, ProjectDeliverySummary, ProjectRequirement, ProjectWorkExecution,
@@ -369,7 +370,7 @@ export class ProjectWorkItemService {
     for (const id of item.dependsOn) {
       const upstream = this.item(state, id); const accepted = upstream.reviews.find(review => review.id === upstream.acceptanceId)!;
       sections.push(`【已验收上游：${upstream.title} · 需求第 ${upstream.requirementVersion} 版】\n引用：${JSON.stringify({ itemId: upstream.id, acceptanceId: accepted.id, submissionId: accepted.submission!.id, evidence: accepted.submission!.evidence })}`);
-      for (const evidence of accepted.submission!.evidence.filter(evidence => evidence.kind === 'artifact' && evidence.stageId === 'deepseek_dev')) {
+      for (const evidence of accepted.submission!.evidence.filter(evidence => evidence.kind === 'artifact' && isDevStageId(evidence.stageId))) {
         const body = this.blob(evidence.sha256!).toString('utf8');
         sections.push('上游产物：\n' + body.slice(0, 8000) + (body.length > 8000 ? `\n（摘录 8000/${body.length} 字，可在工作项证据中查看全文）` : ''));
       }
@@ -410,18 +411,18 @@ export class ProjectWorkItemService {
     this.assertThread(thread);
     if (!['pipeline', 'major'].includes(thread.mode) || thread.status !== 'completed' || thread.reviewDecision !== 'PASS') error('研发会话尚未取得有效的独立验收通过结论', 409);
     const reviewIds = thread.mode === 'major' ? ['antigravity_review', 'codex_review'] : ['antigravity_review'];
-    const stages = [thread.stages.find(stage => stage.id === 'deepseek_dev'), ...reviewIds.map(id => thread.stages.find(stage => stage.id === id))];
+    const stages = [thread.stages.find(stage => isDevStageId(stage.id)), ...reviewIds.map(id => thread.stages.find(stage => stage.id === id))];
     const evidence: Array<ProjectDeliveryEvidence & { content: Buffer | null }> = [];
     for (const stage of stages) {
-      if (!stage || !['completed', 'skipped'].includes(stage.status) || (stage.id !== 'deepseek_dev' && stage.decision !== 'PASS')) error('缺少本轮开发产物或独立验收文档', 409);
-      const name = stage.artifactName ?? (stage.id === 'deepseek_dev' && stage.status === 'skipped' ? thread.artifacts.findLast(artifact => artifact.stageId === 'deepseek_dev')?.name : undefined);
+      if (!stage || !['completed', 'skipped'].includes(stage.status) || (!isDevStageId(stage.id) && stage.decision !== 'PASS')) error('缺少本轮开发产物或独立验收文档', 409);
+      const name = stage.artifactName ?? (isDevStageId(stage.id) && stage.status === 'skipped' ? thread.artifacts.findLast(artifact => isDevStageId(artifact.stageId))?.name : undefined);
       const meta = thread.artifacts.find(artifact => artifact.name === name && artifact.stageId === stage.id);
       if (!meta || !/^[a-zA-Z0-9._-]+$/.test(meta.name)) error('研发产物未登记或名称无效', 409);
       let content: Buffer;
       try { content = Buffer.from(this.deps.readArtifact(thread.id, meta.name).content, 'utf8'); }
       catch { return error('研发产物文件已丢失，请重新生成后提交', 409); }
       if (content.length !== meta.size || content.length > 2 * 1024 * 1024 || !content.toString('utf8').trim()) error('研发产物内容或大小与登记记录不一致', 409);
-      if (stage.id !== 'deepseek_dev' && !/^(?:\*\*|__|#{1,6}\s*)?(?:DECISION|验收结论)\s*[:：]\s*(?:PASS|通过)(?:\*\*|__)?$/iu.test(content.toString('utf8').trim().split(/\r?\n/u).at(-1)!.trim())) error('验收文档没有有效的末行通过判定', 409);
+      if (!isDevStageId(stage.id) && !/^(?:\*\*|__|#{1,6}\s*)?(?:DECISION|验收结论)\s*[:：]\s*(?:PASS|通过)(?:\*\*|__)?$/iu.test(content.toString('utf8').trim().split(/\r?\n/u).at(-1)!.trim())) error('验收文档没有有效的末行通过判定', 409);
       evidence.push({ id: randomUUID(), kind: 'artifact', title: meta.title, path: meta.name, sha256: hash(content), bytes: content.length, stageId: stage.id, content });
     }
     const paths = thread.reviewedPaths ?? [];

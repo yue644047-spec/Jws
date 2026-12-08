@@ -1,18 +1,22 @@
 {
   "name": "jws-workspace",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.28.5",
   "scripts": {
-    "dev": "node workbench/start.mjs --dev",
+    "dev": "node workbench/dev.mjs",
+    "dev:once": "node workbench/start.mjs --dev",
     "start": "node workbench/start.mjs",
     "typecheck:frontend": "pnpm --dir workbench/frontend run typecheck",
     "build:frontend": "node workbench/sync-dist.mjs",
     "test:hub": "node --test hub/test/*.test.ts",
-    "test:workbench": "node --test --test-force-exit workbench/test/*.test.ts workbench/test/host.test.mjs",
+    "test:workbench": "node --test --test-force-exit workbench/test/*.test.ts workbench/test/*.test.mjs",
     "test:desktop": "node --test desktop/test/*.test.mjs",
-    "test": "node --test hub/test/*.test.ts && node --test --test-force-exit workbench/test/*.test.ts workbench/test/host.test.mjs && node --test desktop/test/*.test.mjs",
-    "verify": "pnpm run typecheck:frontend && pnpm run test:hub && pnpm run test:workbench && pnpm run test:desktop && pnpm run build:frontend"
+    "test": "node --test hub/test/*.test.ts && node --test --test-force-exit workbench/test/*.test.ts workbench/test/*.test.mjs && node --test desktop/test/*.test.mjs",
+    "verify": "pnpm run typecheck:frontend && pnpm run test:hub && pnpm run test:workbench && pnpm run test:desktop && pnpm run build:frontend",
+    "plan": "node scripts/plan-status.mjs",
+    "plan:sync": "node scripts/plan-status.mjs --sync"
   },
   "devDependencies": {
     "@types/node": "^22.20.1",

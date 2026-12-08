@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hubApi, studioApi } from './api';
 import { AppNavigation, VIEW_LABELS, WorkbenchIcon, type NavView } from './components/AppNavigation';
+import { AssetHubView } from './components/AssetHubView';
+import { VoiceLiveAddonView } from './components/VoiceLiveAddonView';
 import { BrainControlView } from './components/BrainControlView';
 import { CryptoView } from './components/CryptoView';
+import { DirectorView, type DirectorSummary } from './components/DirectorView';
 import { DiffInspector, type InspectorTab } from './components/DiffInspector';
 import { InboxView, MattersView, MobileView, SettingsView, WorkView } from './components/HubViews';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
@@ -12,6 +15,8 @@ import { ProjectManagerView } from './components/ProjectManagerView';
 import { ThreadWorkspace } from './components/ThreadWorkspace';
 import { LiveInteractionPanel } from './components/LiveInteractionPanel';
 import { stagePresentationStatus } from './threadPresentation';
+import { buildAncestorChain } from './threadInheritance';
+import { DEEPSEEK_MODELS, DEFAULT_DEEPSEEK_MODEL, normalizeDeepSeekModel } from '../../shared/models.ts';
 import type {
   HmrEvent,
   PipelineThread,
@@ -37,19 +42,36 @@ export function App() {
   const [view, setView] = useState<NavView>(() => {
     const current = localStorage.getItem('jws-nav-view-v3');
     const legacy = localStorage.getItem('jws-nav-view-v2');
-    const saved = (current ?? (legacy === 'inbox' ? 'knowledge' : legacy)) as NavView | null;
+    const raw = current ?? (legacy === 'inbox' ? 'knowledge' : legacy);
+    const saved = (raw === 'director' ? 'workspace' : raw) as NavView | null;
     return saved && saved in VIEW_LABELS ? saved : 'workspace';
   });
+  const [workspacePane, setWorkspacePane] = useState<'chat' | 'flow' | 'split'>(() => {
+    const saved = localStorage.getItem('jws-workspace-pane');
+    if (saved === 'chat' || saved === 'flow' || saved === 'split') return saved;
+    return window.innerWidth > 1180 ? 'split' : 'chat';
+  });
+  const [directorSummary, setDirectorSummary] = useState<DirectorSummary | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     localStorage.getItem('jws-theme') === 'dark' ? 'dark' : 'light',
   );
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 900);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  // 最左侧图标导航栏可整栏收起，收起后由顶栏按钮重新展开；偏好持久化。
+  const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('jws-nav-collapsed') === '1');
+  // 宽屏默认展开右侧成果栏，形成「会话在左、浏览器/文档等在右」的并排布局；窄屏保持覆盖式抽屉。
+  // 901–1100px 之间成果栏已是浮层而会话栏仍在文档流里，两个一起开会互相压盖，所以首次进入只留一个。
+  const [inspectorOpen, setInspectorOpen] = useState(() => {
+    const saved = localStorage.getItem('jws-inspector-open');
+    const wantsOpen = saved === '1' || (saved !== '1' && saved !== '0' && window.innerWidth > 1100);
+    if (!wantsOpen) return false;
+    return !(window.innerWidth > 900 && window.innerWidth <= 1100);
+  });
   const [wideDisplay, setWideDisplay] = useState(false);
   const [liveBroadcast, setLiveBroadcast] = useState(false);
   const [liveInteractionOpen, setLiveInteractionOpen] = useState(true);
   const [autoDirector, setAutoDirector] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('code');
+  // 右侧栏每次启动都落在「浏览器」，与 Trae 的预览面板一致；会话内仍可自由切到文档/代码等标签。
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('browser');
   const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null);
   const [liveFileEvent, setLiveFileEvent] = useState<WorkspaceFileLiveEvent | null>(null);
   const [liveFeed, setLiveFeed] = useState<WorkspaceFileLiveEvent[]>([]);
@@ -64,6 +86,9 @@ export function App() {
   const [devMode, setDevMode] = useState(false);
   const [jwsRoot, setJwsRoot] = useState('D:\\app\\Jws');
   const [previewToken, setPreviewToken] = useState('');
+  // 服务端下发的默认模型：新建线程与模型下拉框都用它兜底，避免前端再硬编码。
+  const [defaultModel, setDefaultModel] = useState<string>(DEFAULT_DEEPSEEK_MODEL);
+  const [availableModels, setAvailableModels] = useState<string[]>([...DEEPSEEK_MODELS]);
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
   const [studioProjects, setStudioProjects] = useState<StudioProject[]>([]);
   const [tools, setTools] = useState<ToolAvailability[]>([]);
@@ -84,13 +109,41 @@ export function App() {
   }, [view]);
 
   useEffect(() => {
+    localStorage.setItem('jws-workspace-pane', workspacePane);
+  }, [workspacePane]);
+
+  // 收起状态单独落盘：写在 effect 里，避免 setState updater 携带副作用。
+  useEffect(() => {
+    localStorage.setItem('jws-nav-collapsed', navCollapsed ? '1' : '0');
+  }, [navCollapsed]);
+
+  // 视口跨过 1100px 断点后重新裁决抽屉归属：901–1100px 下成果栏是浮层、会话栏仍在文档流里，
+  // 两者同时打开会把会话主区整片盖住，缩窗口时自动收起会话栏。
+  useEffect(() => {
+    const reconcileDrawers = () => {
+      if (window.innerWidth > 1100 || window.innerWidth <= 900) return;
+      if (inspectorOpen) setSidebarOpen(false);
+    };
+    reconcileDrawers();
+    window.addEventListener('resize', reconcileDrawers);
+    return () => window.removeEventListener('resize', reconcileDrawers);
+  }, [inspectorOpen]);
+
+  useEffect(() => {
     if (activeThreadId) localStorage.setItem('jws-active-thread', activeThreadId);
   }, [activeThreadId]);
 
   useEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
+      // Ctrl/Cmd+Shift+B 切换最左侧导航栏，光标在输入框里也生效。
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'b') {
+        event.preventDefault();
+        setNavCollapsed(prev => !prev);
+        return;
+      }
       if (event.key !== 'Escape') return;
-      setInspectorOpen(false);
+      // 宽屏下右侧栏是与会话并排的常驻列，Esc 只关闭窄屏抽屉，避免误收起。
+      if (window.innerWidth <= 1100) setInspectorOpen(false);
       if (window.innerWidth <= 900) setSidebarOpen(false);
       if (moreMenuRef.current) moreMenuRef.current.open = false;
     };
@@ -145,13 +198,31 @@ export function App() {
     [threads, activeThread?.parentId],
   );
 
+  const ancestorChain = useMemo(
+    () => buildAncestorChain(threads, activeThread?.id),
+    [threads, activeThread?.id],
+  );
+
   const commanderThread = useMemo(
     () => (parentThread?.mode === 'autopilot' ? parentThread : activeThread),
     [parentThread, activeThread],
   );
 
   const activeCwd = activeThread?.cwd ?? activeProject?.cwd ?? jwsRoot;
+  const activeProjectLabel = activeProject?.name ?? activeThread?.projectName ?? '当前工作区';
+  const latestUserPrompt = useMemo(() => {
+    if (!activeThread?.messages?.length) return undefined;
+    for (let i = activeThread.messages.length - 1; i >= 0; i--) {
+      const msg = activeThread.messages[i];
+      if (msg && msg.role === 'user' && msg.text.trim()) return msg.text.trim();
+    }
+    return undefined;
+  }, [activeThread?.messages]);
   const previewChangedAt = liveFileEvent?.cwd.toLowerCase() === activeCwd.toLowerCase() && /\.html?$/iu.test(liveFileEvent.path) ? liveFileEvent.at : 0;
+
+  useEffect(() => {
+    setDirectorSummary(null);
+  }, [activeCwd]);
 
   useEffect(() => {
     if (!booted) return;
@@ -169,6 +240,42 @@ export function App() {
   // SSE 回调在挂载时注册一次，用 ref 读取最新的活动线程，避免闭包捕获旧值。
   const activeThreadRef = useRef<string | null>(null);
   activeThreadRef.current = activeThread?.id ?? null;
+  // EventSource 首次连接由 bootstrap 负责；之后的每次连接都是服务端重启后的重连。
+  const eventsEverConnectedRef = useRef(false);
+
+  /**
+   * 服务端进程重启后（`node --watch` 对 workbench/server/*.ts、host.mjs、start.mjs 是整进程重启，
+   * 不是代码级热替换），浏览器内存里仍是重启前的线程、阶段与 Diff。
+   * 这里只做覆盖式同步，不创建初始会话（那是 bootstrap 的职责），避免重连时凭空多出一个线程。
+   */
+  const resyncAfterServerRestart = async () => {
+    try {
+      const boot = await studioApi.bootstrap();
+      setDevMode(boot.devMode);
+      setJwsRoot(boot.jwsRoot);
+      setPreviewToken(boot.previewToken ?? '');
+      setDefaultModel(normalizeDeepSeekModel(boot.defaultModel));
+      if (Array.isArray(boot.models)) setAvailableModels(boot.models);
+      setProjects(boot.projects);
+      setStudioProjects(boot.studioProjects ?? []);
+      setTools(boot.tools);
+      setHmrEvents(boot.hmr);
+      setThreads(boot.threads);
+      setBootError(null);
+      setBooted(true);
+      const currentId = activeThreadRef.current;
+      const target = boot.threads.find(thread => thread.id === currentId) ?? boot.threads[0] ?? null;
+      setActiveThreadId(target?.id ?? null);
+      if (target) {
+        setActiveProjectId(target.projectId ?? null);
+        setDiff(await studioApi.getThreadDiff(target.id));
+      } else {
+        setDiff(null);
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '工作台重启后同步失败');
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -180,6 +287,8 @@ export function App() {
         setDevMode(boot.devMode);
         setJwsRoot(boot.jwsRoot);
         setPreviewToken(boot.previewToken ?? '');
+        setDefaultModel(normalizeDeepSeekModel(boot.defaultModel));
+        if (Array.isArray(boot.models)) setAvailableModels(boot.models);
         setProjects(boot.projects);
         setStudioProjects(boot.studioProjects ?? []);
         setTools(boot.tools);
@@ -194,6 +303,7 @@ export function App() {
             cwd: initialProject.cwd,
             title: `${initialProject.name} · 自由会话`,
             mode: 'chat',
+            model: normalizeDeepSeekModel(boot.defaultModel),
           });
           if (!alive) return;
           setStudioProjects(prev => (prev.some(p => p.id === initialProject.id) ? prev : [initialProject, ...prev]));
@@ -275,6 +385,12 @@ export function App() {
         const data = JSON.parse((event as MessageEvent).data) as { hmr?: HmrEvent[] };
         if (Array.isArray(data.hmr)) setHmrEvents(data.hmr);
       } catch { /* ignore */ }
+      // 首次连接的数据已由 bootstrap 拉全；之后的重连都意味着服务端进程换了一个实例。
+      if (!eventsEverConnectedRef.current) {
+        eventsEverConnectedRef.current = true;
+        return;
+      }
+      void resyncAfterServerRestart();
     });
 
     source.addEventListener('project', event => {
@@ -407,6 +523,7 @@ export function App() {
       cwd: project.cwd,
       title: mode === 'autopilot' ? `${project.name} · 自动拆解直播` : `${project.name} · 主会话`,
       mode,
+      model: defaultModel,
     });
     setStudioProjects(prev => [project, ...prev.filter(p => p.id !== project.id)]);
     handleThreadUpdated(session);
@@ -441,6 +558,7 @@ export function App() {
       cwd: opts.cwd ?? activeCwd,
       mode: opts.mode ?? 'chat',
       title: opts.title,
+      model: defaultModel,
     });
     handleThreadUpdated(created);
     if (opts.references?.length) updateReferenceDraft(created.id, () => opts.references!);
@@ -456,6 +574,7 @@ export function App() {
       parentId: parent.id,
       cwd: parent.cwd,
       mode: 'chat',
+      model: parent.model || defaultModel,
     });
     handleThreadUpdated(created);
     setActiveThreadId(created.id);
@@ -485,14 +604,24 @@ export function App() {
       else if (previewAvailable) setInspectorTab('demo');
       else setInspectorTab('code');
     }
-    setInspectorOpen(open => !open);
+    const next = !inspectorOpen;
+    setInspectorOpen(next);
+    // 只有用户主动开关才写入偏好，避免窄屏首次加载把默认值固化成“关闭”。
+    localStorage.setItem('jws-inspector-open', next ? '1' : '0');
     if (window.innerWidth <= 1100) setSidebarOpen(false);
+  };
+
+  const closeInspector = () => {
+    setInspectorOpen(false);
+    localStorage.setItem('jws-inspector-open', '0');
   };
 
   const toggleSidebar = () => {
     setSidebarOpen(open => !open);
     if (window.innerWidth <= 1100) setInspectorOpen(false);
   };
+
+  const toggleNavCollapsed = () => setNavCollapsed(prev => !prev);
 
   const handleCiteToThread = (item: ReferencedHubItem) => {
     if (activeThread) updateReferenceDraft(activeThread.id, prev => prev.some(r => r.id === item.id) ? prev : [...prev, item]);
@@ -527,9 +656,10 @@ export function App() {
     <div className={`studio-frame${liveBroadcast ? ' live-mode' : ''}`}>
       <header className="studio-titlebar">
         <div className="tb-left">
+          <button type="button" className="tb-icon-btn nav-toggle-btn" onClick={toggleNavCollapsed} aria-pressed={navCollapsed} aria-controls="app-navigation" title={navCollapsed ? '展开完整导航栏（Ctrl+Shift+B）' : '收起为图标条（Ctrl+Shift+B）'} aria-label={navCollapsed ? '展开完整导航栏' : '收起为图标条'}><WorkbenchIcon name="panel" size={16} /></button>
           <span className="tb-brand"><span className="tb-logo-dot">J</span><span>Jws Studio</span></span>
           <span className="tb-divider" />
-          {view === 'workspace' && <button type="button" className="tb-project-toggle" onClick={toggleSidebar} aria-expanded={sidebarOpen} aria-controls="project-session-sidebar" title="打开或收起项目与会话"><WorkbenchIcon name="menu" size={16} /><span>项目</span></button>}
+          {view === 'workspace' && <button type="button" className="tb-project-toggle" onClick={toggleSidebar} aria-expanded={sidebarOpen} aria-controls="project-session-sidebar" title={sidebarOpen ? '收起项目与会话列表' : '展开项目与会话列表'}><WorkbenchIcon name="menu" size={16} /></button>}
           <span className="tb-location">{VIEW_LABELS[view]}</span>
           {view === 'workspace' && activeProject && <span className="tb-context">/ {activeProject.name}</span>}
         </div>
@@ -593,8 +723,8 @@ export function App() {
 
       {liveBroadcast && <LiveInteractionPanel open={liveInteractionOpen} threadId={activeThreadId} onClose={() => setLiveInteractionOpen(false)} onAdopt={item => { handleCiteToThread(item); setLiveInteractionOpen(false); }} />}
 
-      <div className={`studio-body view-${view}`} data-view={view}>
-        <AppNavigation view={view} onChange={setView} liveBroadcast={liveBroadcast} openMatters={openMatters} unreadCrypto={unreadCrypto} vaultTotal={vaultTotal} />
+      <div className={`studio-body view-${view}${navCollapsed ? ' nav-collapsed' : ''}`} data-view={view}>
+        <AppNavigation view={view} onChange={setView} liveBroadcast={liveBroadcast} openMatters={openMatters} unreadCrypto={unreadCrypto} vaultTotal={vaultTotal} collapsed={navCollapsed} onToggleCollapse={toggleNavCollapsed} />
 
         {view === 'workspace' && (
           <>
@@ -635,29 +765,117 @@ export function App() {
               />
             )}
 
-            <ThreadWorkspace
-              project={activeProject}
-              thread={activeThread}
-              parentThread={parentThread}
-              pendingRefs={pendingRefs}
-              inspectorOpen={inspectorOpen}
-              previewAvailable={previewAvailable}
-              liveBroadcast={liveBroadcast}
-              onClearRef={id => { if (activeThread) updateReferenceDraft(activeThread.id, prev => prev.filter(r => r.id !== id)); }}
-              onToggleInspector={toggleInspector}
-              onOpenDisplayTab={handleOpenDisplayTab}
-              onThreadUpdated={handleThreadUpdated}
-              onSelectThread={id => {
-                setActiveThreadId(id);
-                setSelectedArtifact(null);
-              }}
-              onCreateSubsession={handleCreateSubsession}
-            />
+            <div className="workspace-unified">
+              <div className="workspace-mode-bar">
+                <div className="workspace-mode-tabs" role="tablist" aria-label="工作区视图切换">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workspacePane === 'chat'}
+                    className={`workspace-mode-tab${workspacePane === 'chat' ? ' active' : ''}`}
+                    onClick={() => setWorkspacePane('chat')}
+                  >
+                    会话
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workspacePane === 'flow'}
+                    className={`workspace-mode-tab${workspacePane === 'flow' ? ' active' : ''}`}
+                    onClick={() => setWorkspacePane('flow')}
+                  >
+                    流程指挥
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={workspacePane === 'split'}
+                    className={`workspace-mode-tab${workspacePane === 'split' ? ' active' : ''}`}
+                    onClick={() => setWorkspacePane('split')}
+                  >
+                    分屏同看
+                  </button>
+                </div>
 
-            {inspectorOpen && <button type="button" className="inspector-backdrop" aria-label="关闭成果面板" onClick={() => setInspectorOpen(false)} />}
+                <div className="workspace-mode-status">
+                  <strong>{activeProjectLabel}</strong>
+                  <small className="mono">{activeCwd}</small>
+                  {directorSummary && directorSummary.pendingGates > 0 && (
+                    <button
+                      type="button"
+                      className="workspace-gate-pill"
+                      onClick={() => setWorkspacePane(p => (p === 'chat' ? 'split' : p))}
+                    >
+                      {directorSummary.pendingGates} 项待确认
+                    </button>
+                  )}
+                  {directorSummary?.status && (
+                    <span className={`director-badge ${directorSummary.status}`}>
+                      {directorSummary.status === 'running'
+                        ? '流程自动执行中'
+                        : directorSummary.status === 'awaiting_user'
+                          ? '待最终验收'
+                          : directorSummary.status === 'accepted'
+                            ? '已验收'
+                            : directorSummary.status === 'merged'
+                              ? '已合入交付'
+                              : directorSummary.status === 'interrupted'
+                              ? '已急停保留现场'
+                              : directorSummary.status === 'needs_intervention'
+                                ? '待人工介入'
+                                : directorSummary.status}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className={`workspace-unified-body${workspacePane === 'split' ? ' is-split' : ''}`}>
+                {workspacePane !== 'flow' && (
+                  <div className="workspace-pane-chat">
+                    <ThreadWorkspace
+                      project={activeProject}
+                      thread={activeThread}
+                      parentThread={parentThread}
+                      ancestors={ancestorChain.chain}
+                      ancestorsOmitted={ancestorChain.omitted}
+                      pendingRefs={pendingRefs}
+                      inspectorOpen={inspectorOpen}
+                      previewAvailable={previewAvailable}
+                      liveBroadcast={liveBroadcast}
+                      onClearRef={id => { if (activeThread) updateReferenceDraft(activeThread.id, prev => prev.filter(r => r.id !== id)); }}
+                      onToggleInspector={toggleInspector}
+                      onOpenDisplayTab={handleOpenDisplayTab}
+                      onThreadUpdated={handleThreadUpdated}
+                      onSelectThread={id => {
+                        setActiveThreadId(id);
+                        setSelectedArtifact(null);
+                      }}
+                      onCreateSubsession={handleCreateSubsession}
+                      defaultModel={defaultModel}
+                      availableModels={availableModels}
+                    />
+                  </div>
+                )}
+
+                {workspacePane !== 'chat' && (
+                  <div className="workspace-pane-flow">
+                    <DirectorView
+                      key={activeCwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()}
+                      projectName={activeProjectLabel}
+                      projectCwd={activeCwd}
+                      latestSessionPrompt={latestUserPrompt}
+                      compact={workspacePane === 'split'}
+                      onSummaryChange={setDirectorSummary}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {inspectorOpen && <button type="button" className="inspector-backdrop" aria-label="关闭成果面板" onClick={closeInspector} />}
             {inspectorOpen && (
               <DiffInspector
-                onClose={() => setInspectorOpen(false)}
+                onClose={closeInspector}
                 project={activeProject}
                 activeThread={activeThread}
                 commanderThread={commanderThread}
@@ -718,6 +936,22 @@ export function App() {
 
         {view === 'brain' && <BrainControlView />}
 
+        {view === 'assets' && (
+          <AssetHubView
+            onOpenProjectWorkspace={(cwd, name) => {
+              const existing = threads.find(t => t.cwd === cwd);
+              if (existing) {
+                setActiveThreadId(existing.id);
+                setActiveProjectId(existing.projectId ?? null);
+                setView('workspace');
+              } else {
+                void handleCreateSession({ cwd, title: `${name} · 自由会话`, mode: 'chat' });
+                setView('workspace');
+              }
+            }}
+          />
+        )}
+
         {view === 'crypto' && (
           <CryptoView
             onUnreadCountChange={setUnreadCrypto}
@@ -757,6 +991,7 @@ export function App() {
                 cwd: created.cwd,
                 title: '空白画布直播自动推进',
                 mode: 'autopilot',
+                model: defaultModel,
               });
               setThreads(prev => [session, ...prev]);
               setActiveThreadId(session.id);
@@ -780,6 +1015,7 @@ export function App() {
             onCiteToThread={handleCiteToThread}
           />
         )}
+        {view === 'voice' && <VoiceLiveAddonView />}
         {view === 'mobile' && <MobileView />}
         {view === 'settings' && (
           <SettingsView

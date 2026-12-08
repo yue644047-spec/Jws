@@ -30,6 +30,7 @@ android/**/*.jks
 android/**/*.keystore
 artifacts/
 .screenshots/
+.oil-ui/
 diagrams/second-brain/__pycache__/
 
 # === GitHub 同步安全忽略（自动补充）===

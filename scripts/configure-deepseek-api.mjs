@@ -1,6 +1,7 @@
 import { readCredentialText, credentialFor, modelRequest, MODEL_API_PATH, MODEL_API_STATUS_PATH } from '../hub/src/model-api.ts';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { DEEPSEEK_MODELS } from '../workbench/shared/models.ts';
 const args=process.argv.slice(2),options={};
 for(let i=0;i<args.length;i+=2){if(!['--base-url','--model','--credential-file'].includes(args[i])||!args[i+1])throw new Error('参数仅支持接口地址、模型名和凭据文件路径');options[args[i]]=args[i+1];}
 const credentialFile=resolve(options['--credential-file']??'C:/Users/Administrator/Desktop/api/api.txt');
@@ -26,7 +27,7 @@ for(let index=0;index<keys.length&&!configured;index++){
       const response=await modelRequest(baseUrl+'/models',keys[index],undefined);
       const ids=(response.data??[]).map(row=>row.id).filter(id=>typeof id==='string'&&/deepseek/i.test(id)&&/^[-\w./:]{1,160}$/.test(id));
       if(ids.length){
-        const preferences=['deepseek-flash','deepseek-v4-flash','deepseek-v3.2','deepseek-chat','deepseek-v3'];
+        const preferences=[...DEEPSEEK_MODELS,'deepseek-v4-flash','deepseek-v4-flash-vision-exp'];
         candidates=[preferences.find(p=>ids.includes(p))??ids.find(id=>!/reasoner|thinking|r1/i.test(id))??ids[0]];
       }
     }catch(error){lastStatus=error.status??null;console.log(JSON.stringify({credentialIndex:index,status:lastStatus,error:'模型列表验证未通过；未输出密钥或正文'}));}

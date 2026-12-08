@@ -1,0 +1,497 @@
+/* 会话脊 / 阶段分隔条 / 上游记忆条
+ * 来源：.oil-ui/workbench-main-redesign-20261205/explore/first-screen.css（已过 shoot.mjs lint）
+ * 作用域：只作用于 ThreadWorkspace 的会话区顶部与消息流，不改其它视图。
+ * 变量全部复用 studio.css 里已有的 :root / [data-theme="dark"] 定义，不新造色相。
+ */
+
+/* ── 会话脊：48px 单行，取代原来的 5 层横幅 ───────────────── */
+.spine {
+  flex-shrink: 0;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  min-width: 0;
+  /* 主区被拖窄时裁掉溢出，别让会话脊压到两侧栏上去 */
+  overflow: hidden;
+}
+
+.spine-chain {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 38%;
+  overflow: hidden;
+}
+
+.spine-chain .crumb {
+  font-size: 11.5px;
+  color: var(--muted);
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.spine-chain .crumb-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.spine-chain .crumb:hover {
+  color: var(--blue);
+}
+
+.spine-chain .sep {
+  font-size: 11px;
+  color: var(--line);
+}
+
+.spine-title {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  margin: 0;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.spine-title-input {
+  height: 26px;
+  min-width: 140px;
+  max-width: 320px;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.spine-title-input:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.spine-gap {
+  flex: 1;
+  min-width: 8px;
+}
+
+.spine-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  max-width: 42%;
+}
+
+.spine-state .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spine-timer {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.spine-round {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.spine-primary {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #fff;
+  background: #2563eb;
+  white-space: nowrap;
+  transition: background 140ms;
+}
+
+.spine-primary:hover {
+  background: #1d4fd8;
+}
+
+.spine-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.spine-menu {
+  flex-shrink: 0;
+  position: relative;
+}
+
+.spine-menu > summary {
+  list-style: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.spine-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.spine-menu > summary:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.spine-menu[open] > summary {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.spine-menu-body {
+  position: absolute;
+  right: 0;
+  top: 34px;
+  z-index: 30;
+  width: 320px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.spine-menu-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spine-menu-label {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.spine-menu-desc {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.spine-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.spine-menu-divider {
+  height: 1px;
+  background: var(--line-soft);
+}
+
+/* 消息卡：同级动作收进 ⋯，标题行只留一个入口 */
+.msg-more {
+  position: relative;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.msg-more > summary {
+  list-style: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.msg-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-more > summary:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.msg-more-body {
+  position: absolute;
+  right: 0;
+  top: 28px;
+  z-index: 20;
+  min-width: 148px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.msg-more-item {
+  padding: 6px 9px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.msg-more-item:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* ── 消息流：上游记忆条（一行，不占横幅高度） ─────────────── */
+.mem-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mem-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 2px 4px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 4px;
+}
+
+.mem-toggle:hover {
+  color: var(--ink-2);
+}
+
+.mem-toggle .chev {
+  transition: transform 140ms;
+}
+
+.mem-toggle > svg {
+  transition: transform 140ms;
+}
+
+.mem-toggle[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
+}
+
+.mem-toggle[aria-expanded='true'] .chev {
+  transform: rotate(180deg);
+}
+
+.mem-list {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.mem-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.mem-row:last-child {
+  border-bottom: 0;
+}
+
+.mem-row .lvl {
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.mem-row .nm {
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-row .meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.mem-row .act {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--blue);
+}
+
+.mem-omitted {
+  padding: 7px 10px;
+  font-size: 11.5px;
+  color: var(--amber);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* ── 消息流内嵌：阶段分隔条 ─────────────────────────────── */
+.stage-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+  margin: 2px 0;
+}
+
+.stage-row .label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.stage-row .label .linkish {
+  color: inherit;
+  font: inherit;
+  padding: 0;
+}
+
+.stage-row .label .linkish:hover {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.stage-row .rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, var(--line), transparent 92%);
+}
+
+.stage-row .meta {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-row .verdict {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.stage-row .verdict.ok {
+  color: var(--green);
+}
+
+.stage-row .verdict.err {
+  color: var(--red);
+}
+
+.stage-row .verdict.run {
+  color: var(--blue);
+}
+
+/* 验收落章：唯一一处记忆点，落下后不再动 */
+.stage-stamp {
+  width: 34px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  padding-left: 2px;
+  border: 1px solid var(--green);
+  border-radius: 2px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  animation: stage-stamp-down 300ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes stage-stamp-down {
+  from {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* 运行中卡：单行实况 + 逐行生长 */
+.live-headline {
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mem-toggle .chev,
+  .spine-primary {
+    transition: none;
+  }
+  .stage-stamp {
+    animation: none;
+  }
+}
+
+/* 窄屏：脊上让位，标题优先 */
+@media (max-width: 1100px) {
+  .spine-chain {
+    max-width: 26%;
+  }
+  .spine-title {
+    max-width: 200px;
+  }
+  .spine-state .label {
+    max-width: 130px;
+  }
+}

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { ProjectInfo } from './types.ts';
+import { normalizeDeepSeekModel } from '../shared/models.ts';
 
 export interface StudioConfig {
   jwsRoot: string;
@@ -9,11 +10,21 @@ export interface StudioConfig {
   hubConfigPath: string;
   hubDataDir: string;
   studioDataDir: string;
+  dshRoot: string;
+  dshHome: string;
   defaultProvider: string;
   defaultModel: string;
   defaultBaseUrl: string;
   commandTimeoutMs: number;
+  /** 是否在流水线中加入第四道独立验收（Trae Agent CLI）。默认关闭，需显式开启。 */
+  traeReview: boolean;
+  /** 开发阶段由谁执行：deepseek（默认）或 trae（Trae Agent CLI 承担编码）。 */
+  devAgent: DevAgent;
+  /** Trae Agent 单轮最大步数（trae-cli --max-steps）。 */
+  traeMaxSteps: number;
 }
+
+export type DevAgent = 'deepseek' | 'trae';
 
 function readHubModelDefaults(jwsRoot: string): { model?: string; baseUrl?: string } {
   const file = join(jwsRoot, 'hub', 'model-api.json');
@@ -29,6 +40,22 @@ function readHubModelDefaults(jwsRoot: string): { model?: string; baseUrl?: stri
   }
 }
 
+function readTraeReviewFlag(env: NodeJS.ProcessEnv): boolean {
+  const raw = (env.JWS_TRAE_REVIEW ?? '').trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
+}
+
+/** 开发阶段执行者：默认 DeepSeek；设 JWS_DEV_AGENT=trae 让 Trae Agent 承担编码。 */
+function readDevAgent(env: NodeJS.ProcessEnv): DevAgent {
+  const raw = (env.JWS_DEV_AGENT ?? '').trim().toLowerCase();
+  return raw === 'trae' || raw === 'trae-agent' ? 'trae' : 'deepseek';
+}
+
+function readTraeMaxSteps(env: NodeJS.ProcessEnv): number {  const parsed = Number.parseInt((env.JWS_TRAE_MAX_STEPS ?? '').trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 80;
+  return Math.min(400, parsed);
+}
+
 export function resolveStudioConfig(overrides: Partial<StudioConfig> = {}): StudioConfig {
   const jwsRoot = resolve(overrides.jwsRoot ?? process.env.JWS_ROOT ?? resolve(import.meta.dirname, '..', '..'));
   const projectsRoot = resolve(overrides.projectsRoot ?? process.env.JWS_PROJECTS_ROOT ?? resolve(jwsRoot, '..'));
@@ -36,6 +63,8 @@ export function resolveStudioConfig(overrides: Partial<StudioConfig> = {}): Stud
   const hubConfigPath = resolve(overrides.hubConfigPath ?? join(jwsRoot, 'hub', 'config.json'));
   const hubDataDir = resolve(overrides.hubDataDir ?? join(jwsRoot, 'hub', 'data'));
   const studioDataDir = resolve(overrides.studioDataDir ?? join(hubDataDir, 'studio'));
+  const dshRoot = resolve(overrides.dshRoot ?? process.env.JWS_DSH_ROOT ?? join(jwsRoot, '..', 'deepseek-harness'));
+  const dshHome = resolve(overrides.dshHome ?? process.env.JWS_DSH_HOME ?? join(studioDataDir, 'dsh-home'));
   const hubDefaults = readHubModelDefaults(jwsRoot);
 
   return {
@@ -45,10 +74,15 @@ export function resolveStudioConfig(overrides: Partial<StudioConfig> = {}): Stud
     hubConfigPath,
     hubDataDir,
     studioDataDir,
+    dshRoot,
+    dshHome,
     defaultProvider: overrides.defaultProvider ?? 'deepseek',
-    defaultModel: overrides.defaultModel ?? hubDefaults.model ?? 'deepseek-flash',
+    defaultModel: normalizeDeepSeekModel(overrides.defaultModel ?? hubDefaults.model),
     defaultBaseUrl: overrides.defaultBaseUrl ?? process.env.DEEPSEEK_BASE_URL ?? hubDefaults.baseUrl ?? 'https://api.deepseek.com/v1',
     commandTimeoutMs: overrides.commandTimeoutMs ?? 900_000,
+    traeReview: overrides.traeReview ?? readTraeReviewFlag(process.env),
+    devAgent: overrides.devAgent ?? readDevAgent(process.env),
+    traeMaxSteps: overrides.traeMaxSteps ?? readTraeMaxSteps(process.env),
   };
 }
 
@@ -130,3 +164,6 @@ export async function listProjects(projectsRoot: string, jwsRoot: string): Promi
     };
   });
 }
+
+
+

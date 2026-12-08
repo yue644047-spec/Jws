@@ -21,7 +21,9 @@ export interface AutoAdvanceConfig {
 export type StageId =
   | 'codex_plan'
   | 'deepseek_dev'
+  | 'trae_dev'
   | 'antigravity_review'
+  | 'trae_review'
   | 'codex_review'
   | 'autopilot_decompose'
   | `autopilot_step_${number}`;
@@ -39,6 +41,11 @@ export interface AttachedDocument {
   name: string;
   content: string;
   characters: number;
+  /** text = 已解析出纯文本；image = 保留原始 base64 供多模态模型直接读取。 */
+  kind?: 'text' | 'image';
+  mime?: string;
+  base64?: string;
+  bytes?: number;
 }
 
 export interface ReferencedHubItem {
@@ -51,7 +58,7 @@ export interface ReferencedHubItem {
 
 export interface StageRecord {
   id: StageId;
-  actor: 'Codex' | 'DeepSeek' | 'Antigravity';
+  actor: 'Codex' | 'DeepSeek' | 'Antigravity' | 'Trae';
   title: string;
   status: StageStatus;
   startedAt: number | null;
@@ -68,9 +75,9 @@ export interface StageRecord {
 export interface ThreadMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
-  kind: 'text' | 'stage_result' | 'error';
+  kind: 'text' | 'stage_result' | 'error' | 'question';
   title?: string;
-  actor?: 'Codex' | 'DeepSeek' | 'Antigravity' | 'Jws';
+  actor?: 'Codex' | 'DeepSeek' | 'Antigravity' | 'Trae' | 'Jws';
   text: string;
   createdAt: number;
   documentName?: string;
@@ -110,6 +117,7 @@ export interface PipelineThread {
   id: string;
   question?: AgentQuestion;
   agentPlan?: AgentPlan;
+  autopilotPlan?: { requirementText: string; overview: string; tasks: Array<{ title: string; goal: string }> };
   workItem?: { id: string; requirementVersion: number; generation: number; inputHashes?: Record<string, string> };
   projectId?: string;
   parentId?: string | null;
@@ -151,6 +159,7 @@ export interface PipelineThread {
 
 export type InterruptKind =
   | 'dev_truncated'
+  | 'dev_tool_failure'
   | 'review_tool_failure'
   | 'review_unknown'
   | 'budget'
@@ -264,7 +273,7 @@ export interface ProjectInfo {
 }
 
 export interface ToolAvailability {
-  id: 'codex' | 'deepseek' | 'antigravity';
+  id: 'codex' | 'deepseek' | 'antigravity' | 'trae';
   name: string;
   available: boolean;
   path: string | null;

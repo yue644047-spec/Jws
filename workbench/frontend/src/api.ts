@@ -1,6 +1,48 @@
 import type { ProjectAgentRun, ProjectCatalogSyncResult, ProjectManagerOverview, ProjectProfile, ProjectWorkItemsOverview, ProjectWorkItemView, ProjectWorkPlanPreview, ProjectWorkPlanImportResult, ProjectMilestonesOverview, ProjectMilestoneView, ProjectTimeOverview, ProjectTimeEntry, ProjectTimeTimer } from '../../shared/project-manager';
+import type {
+  AgentCategory,
+  AgentHireCheckResult,
+  AgentManifest,
+  AgentPermissionCap,
+  ApprovalDecisionBy,
+  ApprovalPolicy,
+  CheckpointRollbackPreview,
+  CheckpointRollbackResult,
+  CopiedResourceMeta,
+  CreateDirectorProjectInput,
+  DirectorBackupInfo,
+  DirectorProject,
+  DirectorProjectDetail,
+  DirectorProjectLifecycle,
+  DistillProjectSummaryResult,
+  ExistingProjectOnboardResult,
+  FlowEdge,
+  FlowGraph,
+  FlowKind,
+  FlowNode,
+  FlowPatchRequest,
+  GenerateFlowInput,
+  GenerateFlowResponse,
+  LocalRepoHealth,
+  ModelCapabilityEntry,
+  ProjectMemorySection,
+  ResourceAsset,
+  ResourceKind,
+  SkillCatalogItem,
+  StaleImpactReport,
+  StartDirectorRunInput,
+} from '../../shared/director';
+import type {
+  DanmakuSuggestionDraft,
+  ObsBridgeStatus,
+  Phase4AddonSnapshot,
+  PublicStageSnapshot,
+  VoiceCommandLog,
+  VoiceSettings,
+} from '../../shared/voice-live';
 import type { LiveAudienceState, LiveMessage, LiveSettings, LiveSnapshot } from '../../shared/live-interaction';
-import type { PluginSnapshot, PluginTemplate, QuestionAnswer } from '../../shared/plugins';
+import type { PluginMarketSnapshot, PluginPackage, PluginSnapshot, PluginTemplate, QuestionAnswer } from '../../shared/plugins';
+import type { DshActionResponse, DshMarketPage, DshSnapshot } from '../../shared/dsh-plugins';
 import type {
   AttachedDocument,
   BootstrapResponse,
@@ -74,6 +116,18 @@ export const studioApi = {
   createPlugin: (input: { id: string; name: string; description: string; template: PluginTemplate; path?: string; pattern?: string; script?: string }) => writeJson<PluginSnapshot>('/api/studio/plugins', input),
   setPluginEnabled: (id: string, enabled: boolean) => writeJson<PluginSnapshot>(`/api/studio/plugins/${encodeURIComponent(id)}`, { enabled }, 'PATCH'),
   removePlugin: (id: string) => requestJson<PluginSnapshot>(`/api/studio/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  pluginMarket: () => requestJson<PluginMarketSnapshot>('/api/studio/plugins/market'),
+  installMarketPlugin: (id: string) => writeJson<PluginSnapshot>(`/api/studio/plugins/market/${encodeURIComponent(id)}/install`, {}),
+  importPlugin: (input: unknown) => writeJson<PluginSnapshot>('/api/studio/plugins/import', input),
+  exportPlugin: (id: string) => requestJson<PluginPackage>(`/api/studio/plugins/${encodeURIComponent(id)}/export`),
+  dshSnapshot: () => requestJson<DshSnapshot>('/api/studio/dsh'),
+  dshRuntime: (action: 'start' | 'stop' | 'restart') => writeJson<DshActionResponse>('/api/studio/dsh/runtime', { action }),
+  dshRefresh: () => writeJson<DshActionResponse>('/api/studio/dsh/refresh', {}),
+  dshSetIndexes: (indexes: string[]) => writeJson<DshActionResponse>('/api/studio/dsh/indexes', { indexes }, 'PUT'),
+  dshMarket: (index: string, query: string, offset = 0) => requestJson<DshMarketPage>(`/api/studio/dsh/market?index=${encodeURIComponent(index)}&query=${encodeURIComponent(query)}&offset=${String(offset)}`),
+  dshSetBundle: (name: string, enabled: boolean) => writeJson<DshActionResponse>('/api/studio/dsh/bundle', { name, enabled, confirm: true }),
+  dshInstall: (spec: string) => writeJson<DshActionResponse>('/api/studio/dsh/install', { spec, confirm: true }),
+  dshRemove: (name: string) => writeJson<DshActionResponse>('/api/studio/dsh/remove', { name, confirm: true }),
   answerQuestion: (threadId: string, questionId: string, answer: QuestionAnswer) => writeJson<PipelineThread>(`/api/studio/threads/${encodeURIComponent(threadId)}/questions/${encodeURIComponent(questionId)}/answer`, answer),
   liveState: () => requestJson<LiveSnapshot>('/api/studio/live/state'),
   livePulse: (speaking: boolean) => writeJson<LiveSnapshot>('/api/studio/live/pulse', { speaking }),
@@ -114,6 +168,155 @@ export const studioApi = {
   startProjectWorkItem: (id: string, revision: number) => writeJson<{ item: ProjectWorkItemView; thread: PipelineThread }>(`/api/studio/project-manager/work-items/${encodeURIComponent(id)}/start`, { revision }),
   actProjectWorkItem: (id: string, action: 'stop' | 'submit' | 'accept' | 'rework' | 'cancel' | 'reopen', body: Record<string, unknown>) => writeJson<ProjectWorkItemView>(`/api/studio/project-manager/work-items/${encodeURIComponent(id)}/${action}`, body),
   projectWorkEvidence: (id: string, submissionId: string, evidenceId: string) => requestJson<{ title: string; path: string; sha256: string | null; bytes: number; binary: boolean; content: string | null }>(`/api/studio/project-manager/work-items/${encodeURIComponent(id)}/evidence/${encodeURIComponent(submissionId)}/${encodeURIComponent(evidenceId)}`),
+  directorProjects: () => requestJson<DirectorProject[]>('/api/studio/director/projects'),
+  createDirectorProject: (input: CreateDirectorProjectInput) => writeJson<DirectorProjectDetail>('/api/studio/director/projects', input),
+  directorProjectDetail: (id: string, afterSeq = 0) => requestJson<DirectorProjectDetail>(`/api/studio/director/projects/${encodeURIComponent(id)}?afterSeq=${String(afterSeq)}`),
+  updateDirectorPolicy: (id: string, approvalPolicy: ApprovalPolicy) => writeJson<DirectorProject>(`/api/studio/director/projects/${encodeURIComponent(id)}/policy`, { approvalPolicy }, 'PATCH'),
+  patchDirectorFlow: (flowId: string, body: Omit<FlowPatchRequest, 'flowId'>) => writeJson<FlowGraph>(`/api/studio/director/flows/${encodeURIComponent(flowId)}/patch`, body),
+  startDirectorRun: (projectId: string, input: StartDirectorRunInput) => writeJson<DirectorProjectDetail>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/runs`, input),
+  stopDirectorRun: (runId: string) => writeJson<DirectorProjectDetail>(`/api/studio/director/runs/${encodeURIComponent(runId)}/stop`, {}),
+  resumeDirectorRun: (runId: string) => writeJson<DirectorProjectDetail>(`/api/studio/director/runs/${encodeURIComponent(runId)}/resume`, {}),
+  decideDirectorGate: (gateId: string, decision: 'approved' | 'rejected', decidedBy: ApprovalDecisionBy = 'user') => writeJson<DirectorProjectDetail>(`/api/studio/director/gates/${encodeURIComponent(gateId)}/decide`, { decision, decidedBy }),
+  addDirectorMemory: (
+    projectId: string,
+    input: { section: ProjectMemorySection; title: string; content: string; supersedesId?: string | null },
+  ) => writeJson<DirectorProjectDetail>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/memories`, input),
+  deactivateDirectorMemory: (projectId: string, memoryId: string) =>
+    writeJson<DirectorProjectDetail>(
+      `/api/studio/director/projects/${encodeURIComponent(projectId)}/memories/${encodeURIComponent(memoryId)}/deactivate`,
+      {},
+    ),
+  setDirectorL3Grant: (projectId: string, granted: boolean, note?: string | null) =>
+    writeJson<DirectorProjectDetail>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/l3-grant`, { granted, note }, 'PATCH'),
+  previewCheckpointRollback: (checkpointId: string) =>
+    requestJson<CheckpointRollbackPreview>(`/api/studio/director/checkpoints/${encodeURIComponent(checkpointId)}/rollback-preview`),
+  rollbackCheckpoint: (checkpointId: string) =>
+    writeJson<CheckpointRollbackResult>(`/api/studio/director/checkpoints/${encodeURIComponent(checkpointId)}/rollback`, {}),
+  mergeAcceptedRunToMain: (runId: string) =>
+    writeJson<DirectorProjectDetail>(`/api/studio/director/runs/${encodeURIComponent(runId)}/merge-main`, {}),
+  setDirectorProjectLifecycle: (projectId: string, lifecycleStatus: DirectorProjectLifecycle, note?: string) =>
+    writeJson<DirectorProjectDetail>(
+      `/api/studio/director/projects/${encodeURIComponent(projectId)}/lifecycle`,
+      { lifecycleStatus, note },
+      'PATCH',
+    ),
+  startDirectorNextIteration: (projectId: string, prompt: string, mode: 'new_flow' | 'split_suite' = 'split_suite') =>
+    writeJson<GenerateFlowResponse>(
+      `/api/studio/director/projects/${encodeURIComponent(projectId)}/next-iteration`,
+      { prompt, mode },
+    ),
+  distillDirectorProject: (
+    projectId: string,
+    input: { title?: string; license?: string; enableL3?: boolean } = {},
+  ) =>
+    writeJson<DistillProjectSummaryResult>(
+      `/api/studio/director/projects/${encodeURIComponent(projectId)}/distill`,
+      input,
+    ),
+  onboardExistingDirectorProject: (input: {
+    name?: string;
+    cwd: string;
+    goal?: string;
+    approvalPolicy?: ApprovalPolicy;
+    budgetLimitUsd?: number;
+  }) => writeJson<ExistingProjectOnboardResult>('/api/studio/director/projects/onboard-existing', input),
+  directorModels: () => requestJson<ModelCapabilityEntry[]>('/api/studio/director/models'),
+  createDirectorBackup: () => writeJson<DirectorBackupInfo>('/api/studio/director/backups', {}),
+  createDirectorFlow: (
+    projectId: string,
+    input: {
+      title: string;
+      kind?: FlowKind;
+      summary?: string;
+      upstreamFlowIds?: string[];
+      nodes?: Array<Omit<FlowNode, 'status' | 'latestAttemptId' | 'artifactIds' | 'retryCount'>>;
+      edges?: FlowEdge[];
+    },
+  ) => writeJson<DirectorProjectDetail>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/flows`, input),
+  generateDirectorFlow: (projectId: string, input: GenerateFlowInput) =>
+    writeJson<GenerateFlowResponse>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/flows/generate`, input),
+  propagateDirectorStale: (projectId: string, flowId: string, triggerNodeId: string, reason?: string) =>
+    writeJson<StaleImpactReport>(
+      `/api/studio/director/projects/${encodeURIComponent(projectId)}/flows/${encodeURIComponent(flowId)}/propagate-stale`,
+      { triggerNodeId, reason },
+    ),
+  directorAgents: () => requestJson<AgentManifest[]>('/api/studio/director/agents'),
+  checkDirectorHire: (input: { name: string; category: AgentCategory; summary: string; desiredCapabilities?: string[] }) =>
+    writeJson<AgentHireCheckResult>('/api/studio/director/agents/hire-check', input),
+  hireDirectorAgent: (input: {
+    id?: string;
+    name: string;
+    category: AgentCategory;
+    summary: string;
+    systemPrompt: string;
+    skills?: string[];
+    requiredCapabilities?: string[];
+    requestedCap?: Partial<AgentPermissionCap>;
+  }) => writeJson<AgentManifest>('/api/studio/director/agents', input),
+  trialDirectorAgent: (agentId: string, prompt: string, contextValues: Record<string, string> = {}) =>
+    writeJson<{ ok: boolean; missingRequiredContext: string[]; reply: string; appliedCap: AgentPermissionCap }>(
+      `/api/studio/director/agents/${encodeURIComponent(agentId)}/trial`,
+      { prompt, contextValues },
+    ),
+  upgradeDirectorAgent: (agentId: string, feedback: string) =>
+    writeJson<AgentManifest>(`/api/studio/director/agents/${encodeURIComponent(agentId)}/upgrade`, { feedback }),
+  directorSkills: () => requestJson<SkillCatalogItem[]>('/api/studio/director/skills'),
+  scanExternalSkill: (pkg: {
+    id: string;
+    name: string;
+    description?: string;
+    sourceUrl: string;
+    version: string;
+    license: string;
+    content: string;
+    fileNames?: string[];
+  }) => writeJson<SkillCatalogItem>('/api/studio/director/skills/scan-external', pkg),
+  authorDirectorSkill: (input: { slug: string; name: string; description: string; instructions: string }) =>
+    writeJson<SkillCatalogItem>('/api/studio/director/skills/author', input),
+  directorResources: () => requestJson<ResourceAsset[]>('/api/studio/director/resources'),
+  saveDirectorResource: (input: {
+    assetId?: string;
+    kind?: ResourceKind;
+    title?: string;
+    author?: string;
+    changeNote?: string;
+    license?: string;
+    content: string;
+  }) => writeJson<ResourceAsset>('/api/studio/director/resources', input),
+  diffDirectorResource: (assetId: string, fromVersion: string, toVersion: string) =>
+    requestJson<{
+      assetId: string;
+      fromVersion: string;
+      toVersion: string;
+      addedLines: string[];
+      removedLines: string[];
+      plainSummary: string;
+    }>(`/api/studio/director/resources/${encodeURIComponent(assetId)}/diff?from=${encodeURIComponent(fromVersion)}&to=${encodeURIComponent(toVersion)}`),
+  rollbackDirectorResource: (assetId: string, targetVersion: string, author = 'user') =>
+    writeJson<ResourceAsset>(`/api/studio/director/resources/${encodeURIComponent(assetId)}/rollback`, { targetVersion, author }),
+  claimDirectorResource: (projectId: string, assetId: string, relativeDir = '.jws-resources') =>
+    writeJson<CopiedResourceMeta>(`/api/studio/director/projects/${encodeURIComponent(projectId)}/resources/claim`, { assetId, relativeDir }),
+  scanDirectorRepos: () => requestJson<LocalRepoHealth[]>('/api/studio/director/repos/scan'),
+  initDirectorRepoGit: (dirPath: string) =>
+    writeJson<{ path: string; branch: string; initialCommitSha: string }>('/api/studio/director/repos/init', { dirPath }),
+  addonState: () => requestJson<Phase4AddonSnapshot>('/api/studio/addon/state'),
+  addonUpdateVoiceSettings: (patch: Partial<VoiceSettings>) =>
+    writeJson<Phase4AddonSnapshot>('/api/studio/addon/voice/settings', patch, 'PATCH'),
+  addonSendVoiceCommand: (text: string, pushToTalk = true) =>
+    writeJson<{ log: VoiceCommandLog; snapshot: Phase4AddonSnapshot }>('/api/studio/addon/voice/command', { text, pushToTalk }),
+  addonInterruptVoice: (reason = 'user_barge_in') =>
+    writeJson<{ interruptedCount: number; reason: string; snapshot: Phase4AddonSnapshot }>('/api/studio/addon/voice/interrupt', { reason }),
+  addonSelectProject: (projectId: string) =>
+    writeJson<Phase4AddonSnapshot>('/api/studio/addon/voice/project', { projectId }),
+  addonSwitchScene: (scene: string) =>
+    writeJson<ObsBridgeStatus>('/api/studio/addon/obs/scene', { scene }),
+  addonIngestDanmaku: (nickname: string, text: string) =>
+    writeJson<DanmakuSuggestionDraft>('/api/studio/addon/danmaku/ingest', { nickname, text }),
+  addonAdoptDanmaku: (draftId: string, opts: { projectId?: string; confirmFlagged?: boolean } = {}) =>
+    writeJson<Phase4AddonSnapshot>(`/api/studio/addon/danmaku/${encodeURIComponent(draftId)}/adopt`, opts),
+  addonDismissDanmaku: (draftId: string) =>
+    writeJson<Phase4AddonSnapshot>(`/api/studio/addon/danmaku/${encodeURIComponent(draftId)}/dismiss`, {}),
+  addonPublicStage: () => requestJson<PublicStageSnapshot>('/api/studio/addon/public-stage'),
   bootstrap: () => requestJson<BootstrapResponse>('/api/studio/bootstrap'),
 
   createProject: (input: {

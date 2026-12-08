@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-export type TrafficProvider = 'deepseek' | 'codex' | 'antigravity' | 'ollama';
+export type TrafficProvider = 'deepseek' | 'codex' | 'antigravity' | 'trae' | 'ollama';
 
 export type TrafficCallStatus = 'ok' | 'rate_limited' | 'timeout' | 'error';
 

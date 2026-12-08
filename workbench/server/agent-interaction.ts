@@ -21,6 +21,17 @@ function newQuestion(input: Record<string, unknown>): AgentQuestion {
   return { id: randomUUID(), question, options, multiple: input.multiple === true, status: 'pending', createdAt: Date.now() };
 }
 interface PendingAnswer { id: string; resolve: (answer: QuestionAnswer) => void; reject: (error: Error) => void; cleanup: () => void }
+function questionTitle(question: AgentQuestion): string {
+  return question.multiple && question.options.length > 0 ? '向你确认（可多选）' : '向你确认';
+}
+function questionText(question: AgentQuestion): string {
+  const lines = question.options.map(option => `- ${option.label}${option.description ? `：${option.description}` : ''}`);
+  return lines.length === 0 ? question.question : `${question.question}\n\n${lines.join('\n')}`;
+}
+function markQuestionMessage(thread: PipelineThread, question: AgentQuestion, title: string): void {
+  const message = thread.messages.find(item => item.id === question.id);
+  if (message) message.title = title;
+}
 export class AgentInteractionService {
   private readonly waiting = new Map<string, PendingAnswer>();
   private readonly changed: (thread: PipelineThread) => void;
@@ -33,11 +44,22 @@ export class AgentInteractionService {
       const cleanup = () => { signal?.removeEventListener('abort', abort); this.waiting.delete(thread.id); };
       const abort = () => {
         question.status = 'cancelled';
+        markQuestionMessage(thread, question, '向你确认 · 未回答（已取消）');
         cleanup();
         try { this.changed(thread); } finally { reject(new AgentCancelledError('任务已由用户取消')); }
       };
       this.waiting.set(thread.id, { id: question.id, resolve, reject, cleanup });
       thread.question = question;
+      // 提问必须立刻作为一条独立消息落地，否则问答要等到用户回答后才出现，位置会跑到助手回复后面。
+      thread.messages.push({
+        id: question.id,
+        role: 'assistant',
+        kind: 'question',
+        title: questionTitle(question),
+        text: questionText(question),
+        createdAt: Date.now(),
+      });
+      thread.updatedAt = Date.now();
       signal?.addEventListener('abort', abort, { once: true });
       try { this.changed(thread); } catch (error) { cleanup(); reject(error); }
       if (signal?.aborted) abort();
@@ -55,7 +77,9 @@ export class AgentInteractionService {
     if (text.length > 4000 || !selected.length && !text) throw new AgentPluginError(400, '请选择一个选项或填写不超过 4000 字的回答');
     const answer: QuestionAnswer = { selected: selected as string[], text };
     question.status = 'answered'; question.answer = answer; question.answeredAt = Date.now();
-    thread.messages.push({ id: randomUUID(), role: 'user', kind: 'text', text: `【交互问答】\n${question.question}\n回答：${[...answer.selected, answer.text].filter(Boolean).join('；')}`, createdAt: Date.now() });
+    markQuestionMessage(thread, question, '交互问答');
+    const summary = [...answer.selected, answer.text].filter(Boolean).join('；');
+    thread.messages.push({ id: randomUUID(), role: 'user', kind: 'text', text: `回答：${summary}`, createdAt: Date.now() });
     thread.updatedAt = Date.now();
     this.changed(thread);
     pending.cleanup();
@@ -66,6 +90,7 @@ export class AgentInteractionService {
     const pending = this.waiting.get(thread.id);
     if (!pending) return;
     if (thread.question?.status === 'pending') thread.question.status = 'cancelled';
+    if (thread.question) markQuestionMessage(thread, thread.question, '向你确认 · 未回答（已取消）');
     pending.cleanup(); pending.reject(new AgentCancelledError('任务已由用户取消'));
   }
   updatePlan(thread: PipelineThread, input: Record<string, unknown>): AgentPlan {

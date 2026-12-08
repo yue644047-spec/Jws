@@ -48,6 +48,111 @@
 .live-manual-input summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .live-manual-input form { display: flex; gap: 8px; margin-top: 10px; }
 .live-manual-input input { flex: 1; }
+/* ── 直播态：代码改动舞台（观众第一眼要看到改了哪几行） ── */
+.live-code-stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.live-code-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+.live-code-eyebrow {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--red);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+}
+.live-code-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+.live-code-dir { font-size: clamp(13px, 1.05vw, 17px); color: var(--muted); overflow-wrap: anywhere; }
+.live-code-file {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(17px, 1.55vw, 26px);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.live-code-status { font-size: clamp(12px, .95vw, 15px); color: var(--muted); }
+.live-code-count { font-size: clamp(13px, 1.1vw, 18px); font-variant-numeric: tabular-nums; }
+.live-code-count.add { color: var(--green); }
+.live-code-count.del { color: var(--red); }
+.live-code-time { font-size: clamp(12px, .9vw, 14px); color: var(--muted); font-variant-numeric: tabular-nums; }
+.live-code-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.live-code-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--bg);
+}
+.live-code-body {
+  flex: 1;
+  min-height: 160px;
+  max-height: 52vh;
+  overflow: auto;
+  padding: 10px 0;
+  font-size: clamp(14px, 1.15vw, 20px);
+  line-height: 1.75;
+  background: var(--panel);
+}
+.live-code-line { display: flex; align-items: baseline; gap: 12px; padding: 1px 16px; border-left: 3px solid transparent; }
+.live-code-line.add { background: var(--add); border-left-color: var(--add-bar); }
+.live-code-line.del { background: var(--del); border-left-color: var(--del-bar); }
+.live-code-line.hunk { background: var(--panel-soft); color: var(--blue); }
+.live-code-no {
+  flex-shrink: 0;
+  width: 3.4em;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.live-code-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.live-code-empty { padding: 22px 16px; color: var(--muted); font-size: clamp(14px, 1.05vw, 18px); line-height: 1.7; }
+
+/* ── 直播态布局：收起工具 chrome，让演播内容占据主画面 ── */
+.studio-frame.live-mode .app-navigation { display: none; }
+.studio-frame.live-mode .inspector-column,
+.studio-frame.live-mode .inspector-column.wide {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+}
+.studio-frame.live-mode .chat-column { flex: 0 0 min(420px, 32vw); min-width: 320px; }
+.studio-frame.live-mode .inspector-heading { padding: 14px 16px; }
+.studio-frame.live-mode .inspector-heading > strong { font-size: 16px; }
+.studio-frame.live-mode .live-hud-bar { height: 40px; font-size: 12.5px; }
+@media (max-width: 1100px) {
+  .studio-frame.live-mode .chat-column { display: none; }
+}
+@media (max-width: 900px) {
+  /* 小屏下演播面板不再以浮层覆盖，直接占满主区，避免观众看到被遮住的画面。 */
+  .studio-frame.live-mode .inspector-backdrop { display: none; }
+  .studio-frame.live-mode .inspector-column { position: static; width: auto; box-shadow: none; }
+}
+
 .live-audience-stage { height: 100dvh; min-height: 100dvh; overflow: auto; padding: clamp(24px, 4vw, 64px); background: #111827; color: #f3f4f6; display: flex; flex-direction: column; gap: 24px; font-family: 'OpenAI Sans', 'Microsoft YaHei UI', sans-serif; }
 .live-audience-stage > * { flex-shrink: 0; }
 .live-audience-stage > header { display: flex; justify-content: space-between; gap: 24px; color: #9ca3af; font-size: clamp(14px, 1.5vw, 22px); }

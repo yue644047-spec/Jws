@@ -3,7 +3,7 @@ import { studioApi } from '../api';
 import type { AgentQuestion } from '../../../shared/plugins';
 import type { PipelineThread } from '../types';
 
-function QuestionForm({ threadId, question, onThreadUpdated }: { threadId: string; question: AgentQuestion; onThreadUpdated: (thread: PipelineThread) => void }) {
+export function QuestionForm({ threadId, question, onThreadUpdated }: { threadId: string; question: AgentQuestion; onThreadUpdated: (thread: PipelineThread) => void }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,13 +33,15 @@ function QuestionForm({ threadId, question, onThreadUpdated }: { threadId: strin
 
 export function AgentInteractionPanel({ thread, onThreadUpdated }: { thread: PipelineThread; onThreadUpdated: (thread: PipelineThread) => void }) {
   const plan = thread.agentPlan;
+  // 待回答的问题卡片已经渲染在消息流里（id 与 question.id 一致），底部只在实际没有卡片时兜底。
+  const hasQuestionCard = thread.question ? thread.messages.some(message => message.id === thread.question!.id) : false;
   return <>
     {plan && <details className="agent-plan" open={thread.status === 'running'}>
       <summary>执行计划 <span>{plan.steps.filter(step => step.status === 'completed').length} / {plan.steps.length} 已完成</span></summary>
       {plan.explanation && <p className="plugin-note">{plan.explanation}</p>}
       <ol>{plan.steps.map((step, index) => <li className={`plan-${step.status}`} key={index}><span className="agent-plan-state">{step.status === 'completed' ? '已完成' : step.status === 'in_progress' ? thread.status === 'running' ? '进行中' : '已中断' : '待执行'}</span><span>{step.step}</span></li>)}</ol>
     </details>}
-    {thread.question?.status === 'pending' && <QuestionForm key={thread.question.id} threadId={thread.id} question={thread.question} onThreadUpdated={onThreadUpdated} />}
-    {thread.question?.status === 'interrupted' && <div className="agent-question"><strong>上次问答因服务重启中断</strong><p>{thread.question.question}</p><p className="plugin-note">点击“继续执行”核对任务并重新提问。</p></div>}
+    {thread.question?.status === 'pending' && !hasQuestionCard && <QuestionForm key={thread.question.id} threadId={thread.id} question={thread.question} onThreadUpdated={onThreadUpdated} />}
+    {thread.question?.status === 'interrupted' && !hasQuestionCard && <div className="agent-question"><strong>上次问答因服务重启中断</strong><p>{thread.question.question}</p><p className="plugin-note">点击“继续执行”核对任务并重新提问。</p></div>}
   </>;
 }

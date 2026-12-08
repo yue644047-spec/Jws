@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { studioApi } from '../api';
 import type {
   AttachedDocument,
@@ -12,15 +12,22 @@ import type {
 import type { InspectorTab } from './DiffInspector';
 import { MarkdownView } from './MarkdownView';
 import { ExecutionDetails } from './ExecutionDetails';
-import { AgentInteractionPanel } from './AgentInteractionPanel';
+import { AgentInteractionPanel, QuestionForm } from './AgentInteractionPanel';
 import '../styles/plugins.css';
+import '../styles/spine.css';
 import { WorkbenchIcon } from './AppNavigation';
 import { stagePresentationStatus, threadPresentation } from '../threadPresentation';
+import { MAX_INHERITED_ANCESTOR_DEPTH } from '../threadInheritance';
+import { DEEPSEEK_MODELS, DEEPSEEK_MODEL_LABELS, DEFAULT_DEEPSEEK_MODEL, normalizeDeepSeekModel, resolveDeepSeekModel, type DeepSeekModelId } from '../../../shared/models.ts';
 
 interface Props {
   project: StudioProject | null;
   thread: PipelineThread | null;
   parentThread: PipelineThread | null;
+  /** 完整祖先链（由远到近，含直接父级），用于展示上游记忆承接层级。 */
+  ancestors?: PipelineThread[];
+  /** 超出单次继承深度上限、未被继承的更早层数。 */
+  ancestorsOmitted?: number;
   pendingRefs: ReferencedHubItem[];
   inspectorOpen: boolean;
   previewAvailable: boolean | null;
@@ -31,7 +38,17 @@ interface Props {
   onThreadUpdated: (thread: PipelineThread) => void;
   onSelectThread: (threadId: string) => void;
   onCreateSubsession: (parent: PipelineThread, seedPrompt?: string) => Promise<void>;
+  /** 服务端下发的默认模型，用于新建线程与下拉框兜底。 */
+  defaultModel?: string;
+  /** 服务端下发的可选模型列表；缺省时回落到内置常量。 */
+  availableModels?: string[];
 }
+
+/** 模型说明文案。列表本身由后端 bootstrap 下发，这里只负责展示细节。 */
+const MODEL_HINTS: Record<string, string> = {
+  'deepseek-flash': 'Flash · 支持文本、图片和工具调用',
+  'deepseek-v4-pro': 'Pro · 支持文本和工具调用',
+};
 
 const MODE_LABELS: Record<ThreadMode, string> = {
   chat: '自由会话 · DeepSeek 直连对话、资料整理与工作区协助',
@@ -55,6 +72,7 @@ const QUICK_CHAT_STARTERS = [
 function actorClass(actor?: string): string {
   if (actor === 'Codex') return 'actor-chip codex';
   if (actor === 'Antigravity') return 'actor-chip agy';
+  if (actor === 'Trae') return 'actor-chip trae';
   return 'actor-chip dsh';
 }
 
@@ -88,6 +106,8 @@ export function ThreadWorkspace({
   project,
   thread,
   parentThread,
+  ancestors = [],
+  ancestorsOmitted = 0,
   pendingRefs,
   inspectorOpen,
   previewAvailable,
@@ -98,26 +118,36 @@ export function ThreadWorkspace({
   onThreadUpdated,
   onSelectThread,
   onCreateSubsession,
+  defaultModel = DEFAULT_DEEPSEEK_MODEL,
+  availableModels,
 }: Props) {
+  // 后端下发的列表优先；去重并过滤空值，避免脏数据渲染出空选项。
+  const modelOptions = useMemo(() => {
+    const source = availableModels && availableModels.length > 0 ? availableModels : DEEPSEEK_MODELS;
+    const models = source.map(resolveDeepSeekModel).filter((model): model is DeepSeekModelId => model !== undefined);
+    return models.length ? Array.from(new Set(models)) : [...DEEPSEEK_MODELS];
+  }, [availableModels]);
   const [text, setText] = useState('');
   const [attachedDoc, setAttachedDoc] = useState<AttachedDocument | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [summarizingParent, setSummarizingParent] = useState(false);
-  const [showParentSummary, setShowParentSummary] = useState(false);
+  const [ancestorsOpen, setAncestorsOpen] = useState(false);
+  const [openAncestorId, setOpenAncestorId] = useState<string | null>(null);
   const [reworkNote, setReworkNote] = useState('');
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [expandedMsgIds, setExpandedMsgIds] = useState<Record<string, boolean>>({});
+  const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const liveLogsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setEditingTitle(false);
-    setShowParentSummary(false);
+    setOpenAncestorId(null);
   }, [thread?.id]);
 
   useEffect(() => {
@@ -141,6 +171,21 @@ export function ThreadWorkspace({
     const el = liveLogsRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [runningStageLogCount]);
+
+  const ancestorStats = useMemo(() => {
+    // 由近到远排列：直接父级在最上，逐层往下表示更远的祖先。
+    const list = [...ancestors].reverse().map((ancestor, index) => {
+      const usableCount = ancestor.messages.filter(m => m.kind !== 'error' && m.text.trim().length > 0).length;
+      const summarized = Boolean(ancestor.contextSummary);
+      const fresh = Boolean(ancestor.contextSummary && ancestor.contextSummary.messageCount === usableCount && usableCount > 0);
+      return { ancestor, layer: index + 1, usableCount, summarized, fresh };
+    });
+    return {
+      list,
+      summarizedCount: list.filter(item => item.summarized).length,
+      totalMessages: list.reduce((sum, item) => sum + item.usableCount, 0),
+    };
+  }, [ancestors]);
 
   if (!thread) {
     return (
@@ -181,6 +226,8 @@ export function ThreadWorkspace({
     parentUsableCount > 0,
   );
 
+  const openAncestorSummary = openAncestorId ? ancestors.find(a => a.id === openAncestorId) ?? null : null;
+
   const handleSummarizeParent = async () => {
     if (!parentThread || summarizingParent || parentThread.status === 'running') return;
     setSummarizingParent(true);
@@ -188,7 +235,7 @@ export function ThreadWorkspace({
     try {
       const updatedParent = await studioApi.summarizeThread(parentThread.id, true);
       onThreadUpdated(updatedParent);
-      setShowParentSummary(true);
+      setOpenAncestorId(updatedParent.id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '总结母对话失败');
     } finally {
@@ -205,7 +252,7 @@ export function ThreadWorkspace({
       const updated = await studioApi.sendMessage(thread.id, {
         text: trimmed,
         mode: thread.mode,
-        model: thread.model,
+        model: normalizeDeepSeekModel(thread.model, defaultModel),
         ...(attachedDoc ? { document: attachedDoc } : {}),
         ...(pendingRefs.length > 0 ? { references: pendingRefs } : {}),
       });
@@ -241,6 +288,41 @@ export function ThreadWorkspace({
     }
   };
 
+  /** 粘贴/拖拽进来的图片没有文件名，按 MIME 补一个可识别的扩展名，否则后端扩展名白名单会拒。 */
+  const normalizePastedFile = (file: File): File => {
+    if (file.name && /\.[A-Za-z0-9]+$/u.test(file.name)) return file;
+    const extByMime: Record<string, string> = {
+      'image/png': 'png',
+      'image/jpeg': 'jpg',
+      'image/webp': 'webp',
+      'image/gif': 'gif',
+    };
+    const ext = extByMime[file.type];
+    if (!ext) return file;
+    return new File([file], `粘贴图片-${Date.now()}.${ext}`, { type: file.type });
+  };
+
+  /** 从剪贴板或拖拽事件里挑出第一个可上传的文件。 */
+  const pickFile = (list: FileList | null | undefined): File | undefined => {
+    if (!list || list.length === 0) return undefined;
+    return normalizePastedFile(list[0]!);
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const file = pickFile(event.clipboardData?.files);
+    if (!file) return;
+    event.preventDefault();
+    void handleFileUpload(file);
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    const file = pickFile(event.dataTransfer?.files);
+    setDragActive(false);
+    if (!file) return;
+    event.preventDefault();
+    void handleFileUpload(file);
+  };
+
   const handleRework = async () => {
     if (resuming) return;
     setResuming(true);
@@ -273,194 +355,257 @@ export function ThreadWorkspace({
 
   return (
     <section className="chat-column" aria-label="会话与协作主区">
-      <div className="chat-header">
-        <div className="chat-header-title">
-          <span className="badge-soft">{project?.name ?? thread.projectName}</span>
-          {parentThread && (
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() => onSelectThread(parentThread.id)}
-              title={`返回父会话：${parentThread.title}`}
-              style={{ whiteSpace: 'nowrap', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', textDecoration: 'none' }}
-            >
-              {parentThread.title} /
-            </button>
-          )}
-          {editingTitle ? (
-            <input
-              className="input-box"
-              style={{ flex: 1, minWidth: 140, height: 26, padding: '2px 8px' }}
-              value={titleDraft}
-              autoFocus
-              onChange={e => setTitleDraft(e.target.value)}
-              onBlur={() => void handleSaveTitle()}
-              onKeyDown={e => {
-                if (e.key === 'Enter') void handleSaveTitle();
-                if (e.key === 'Escape') setEditingTitle(false);
-              }}
-            />
-          ) : (
-            <h2
-              onDoubleClick={() => {
-                setTitleDraft(thread.title);
-                setEditingTitle(true);
-              }}
-              title="双击可重命名会话"
-              style={{ cursor: 'text' }}
-            >
-              {thread.title}
-            </h2>
-          )}
-          {thread.round > 0 && thread.mode !== 'chat' && <span className="badge-soft">第 {thread.round} 轮</span>}
-        </div>
-
-        <div className="chat-header-controls">
-          <details className="thread-options">
-            <summary className="btn-outline">会话设置</summary>
-            <div className="thread-options-body">
-          <button
-            type="button"
-            className="btn-outline"
-            onClick={() => void onCreateSubsession(thread)}
-            title="在当前会话下派生一个树状子会话"
-          >
-            + 子会话
-          </button>
-          <select
-            className="select-mini"
-            style={{ flex: 1, minWidth: 0 }}
-            value={thread.mode}
-            disabled={isRunning}
-            onChange={async e => {
-              const nextMode = e.target.value as ThreadMode;
-              try {
-                const updated = await studioApi.updateThread(thread.id, { mode: nextMode });
-                onThreadUpdated(updated);
-              } catch (err) {
-                setErrorMsg(err instanceof Error ? err.message : '模式切换失败');
-              }
-            }}
-            aria-label="会话模式"
-          >
-            <option value="autopilot">自动拆解直播 (派发任务→拆子树→从无到有)</option>
-            <option value="chat">自由会话 (DeepSeek 直连)</option>
-            <option value="pipeline">研发流水线 (Codex→DeepSeek→Antigravity)</option>
-            <option value="major">重大双验收 (增加 Codex 复核)</option>
-          </select>
-            </div>
-          </details>
-          <button type="button" className="btn-outline inspector-trigger" onClick={onToggleInspector} aria-expanded={inspectorOpen} aria-controls="workspace-inspector">
-            <WorkbenchIcon name="panel" size={16} />{inspectorOpen ? '收起成果' : '查看成果'}
-          </button>
-        </div>
-      </div>
-
-      <div className={`thread-status-bar ${presentation.tone}`} role="status">
-        <div className="thread-status-copy"><strong><span className={`dot ${isRunning ? 'busy' : presentation.tone === 'error' ? 'err' : presentation.tone === 'completed' ? 'ok' : ''}`} />{presentation.label}</strong><span>{presentation.description}</span></div>
-        {canResume && <button type="button" className="btn-primary" disabled={resuming} onClick={() => { void (thread.status === 'needs_rework' ? handleRework() : handleResume()); }}>{resuming ? '正在启动…' : thread.status === 'needs_rework' ? '按意见返工' : thread.status === 'waiting_human' ? '确认并继续' : '继续执行'}</button>}
-        {canResume && <details className="resume-guidance"><summary>补充说明</summary><textarea className="textarea-box" rows={2} aria-label="继续执行的补充说明" placeholder="可选：补充指导意见后点击继续" value={reworkNote} onChange={e => setReworkNote(e.target.value)} /></details>}
-      </div>
-
-      {thread.mode !== 'chat' && thread.stages.length > 0 && (
-        <details className="pipeline-details" key={thread.id}>
-          <summary>阶段进度 <span>{thread.stages.filter(stage => stage.status === 'completed').length}/{thread.stages.length}</span>{thread.round > 0 && <span>第 {thread.round} 轮</span>}</summary>
-        <div className="pipeline-strip">
-          {thread.stages.map((st, idx) => {
-            const status = stagePresentationStatus(st, thread.status);
-            const elapsed = formatDuration(st.startedAt, st.finishedAt ?? (isRunning ? null : thread.updatedAt), nowTick);
-            return (
-              <div key={st.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                {idx > 0 && <span className="stage-arrow">→</span>}
-                {st.childThreadId ? (
-                  <button
-                    type="button"
-                    className={`stage-pill clickable ${status}`}
-                    onClick={() => onSelectThread(st.childThreadId!)}
-                    title={`点击进入子会话：${st.title}`}
-                  >
-                    <span className={stageDot({ ...st, status })} />
-                    <span>{st.title}</span>
-                    {elapsed && <span className="stage-elapsed mono">{elapsed}</span>}
-                  </button>
-                ) : (
-                  <div className={`stage-pill ${status}`}>
-                    <span className={stageDot({ ...st, status })} />
-                    <span>{thread.mode === 'autopilot' ? st.title : `${st.actor} · ${st.title}`}</span>
-                    {elapsed && <span className="stage-elapsed mono">{elapsed}</span>}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {thread.round > 0 && (
-            <span className="loop-pill" style={{ marginLeft: 'auto' }}>
-              自循环 R{thread.round}/{thread.autoAdvance?.maxAutoRounds ?? 5}
-              {thread.status === 'running'
-                ? ' · 运行中'
-                : thread.reviewDecision === 'PASS'
-                  ? ' · 通过'
-                  : thread.status === 'waiting_human'
-                    ? ' · 待放行'
-                    : ''}
-            </span>
-          )}
-        </div>
-        </details>
-      )}
-
-      {runningStage?.liveText && (
-        <div className="stage-live-banner">
-          <span className="dot busy" />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            <b>{runningStage.actor}：</b>{runningStage.liveText}
-          </span>
-        </div>
-      )}
-
-      {parentThread && parentUsableCount > 0 && (
-        <div className="parent-memory-banner">
-          <div className="parent-memory-row">
-            <span
-              className="parent-memory-title"
-              title={`母对话：${parentThread.title}（有效记录 ${parentUsableCount} 条）`}
-            >
-              <span className={parentSummaryFresh ? 'dot ok' : 'dot'} />
-              {parentSummaryFresh
-                ? `已总结母对话「${parentThread.title}」（基于 ${parentThread.contextSummary!.messageCount} 条记录，继续推进将直接继承）`
-                : `待总结母对话「${parentThread.title}」（共 ${parentUsableCount} 条记录；发送首条消息时会自动先总结，也可先手动总结）`}
-            </span>
-            <div className="parent-memory-actions">
-              {parentThread.contextSummary && (
+      {/* 会话脊：身份（祖先链 + 标题）+ 状态 + 唯一主动作 + 收纳菜单，共 48px */}
+      <header className="spine">
+        <span className="spine-chain">
+          <span className="crumb" title={project?.name ?? thread.projectName}>{project?.name ?? thread.projectName}</span>
+          {ancestorStats.list
+            .slice()
+            .reverse()
+            .map(item => (
+              <span className="crumb-wrap" key={item.ancestor.id}>
+                <span className="sep">›</span>
                 <button
                   type="button"
-                  className="btn-outline"
-                  style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
-                  onClick={() => setShowParentSummary(v => !v)}
+                  className="crumb"
+                  title={`回到上层会话：${item.ancestor.title}`}
+                  onClick={() => onSelectThread(item.ancestor.id)}
                 >
-                  {showParentSummary ? '收起摘要' : '查看摘要'}
+                  {item.ancestor.title}
                 </button>
-              )}
+              </span>
+            ))}
+          <span className="sep">›</span>
+        </span>
+
+        {editingTitle ? (
+          <input
+            className="spine-title-input"
+            value={titleDraft}
+            autoFocus
+            onChange={e => setTitleDraft(e.target.value)}
+            onBlur={() => void handleSaveTitle()}
+            onKeyDown={e => {
+              if (e.key === 'Enter') void handleSaveTitle();
+              if (e.key === 'Escape') setEditingTitle(false);
+            }}
+          />
+        ) : (
+          <h2
+            className="spine-title"
+            onDoubleClick={() => {
+              setTitleDraft(thread.title);
+              setEditingTitle(true);
+            }}
+            title="双击可重命名会话"
+          >
+            {thread.title}
+          </h2>
+        )}
+
+        <span className="spine-gap" />
+
+        {thread.round > 0 && thread.mode !== 'chat' && <span className="spine-round">第 {thread.round} 轮</span>}
+
+        <span className="spine-state">
+          <span className={`dot ${isRunning ? 'busy' : presentation.tone === 'error' ? 'err' : presentation.tone === 'completed' ? 'ok' : canResume ? 'warn' : ''}`} />
+          <span className="label">{presentation.label}</span>
+          {isRunning && runningStage?.startedAt && <span className="spine-timer mono">{formatDuration(runningStage.startedAt, null, nowTick)}</span>}
+        </span>
+
+        {canResume && (
+          <button
+            type="button"
+            className="spine-primary"
+            disabled={resuming}
+            onClick={() => { void (thread.status === 'needs_rework' ? handleRework() : handleResume()); }}
+          >
+            {resuming ? '正在启动…' : thread.status === 'needs_rework' ? '按意见返工' : thread.status === 'waiting_human' ? '确认并继续' : '继续执行'}
+          </button>
+        )}
+
+        <details className="spine-menu">
+          <summary title="更多会话操作" aria-label="更多会话操作"><WorkbenchIcon name="more" size={16} /></summary>
+          <div className="spine-menu-body">
+            <div className="spine-menu-section">
+              <span className="spine-menu-label">当前状态</span>
+              <p className="spine-menu-desc">{presentation.description}</p>
+            </div>
+
+            {canResume && (
+              <div className="spine-menu-section">
+                <span className="spine-menu-label">补充说明（可选，随继续一起发出）</span>
+                <textarea
+                  className="textarea-box"
+                  rows={2}
+                  aria-label="继续执行的补充说明"
+                  placeholder="补充指导意见后再点脊上的继续"
+                  value={reworkNote}
+                  onChange={e => setReworkNote(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="spine-menu-divider" />
+
+            <div className="spine-menu-row">
               <button
                 type="button"
                 className="btn-outline"
-                style={{ height: 24, padding: '0 8px', fontSize: 11.5 }}
-                disabled={summarizingParent || parentThread.status === 'running' || isRunning}
-                onClick={() => void handleSummarizeParent()}
+                onClick={() => void onCreateSubsession(thread)}
+                title="在当前会话下派生一个树状子会话"
               >
-                {summarizingParent ? '正在总结…' : parentSummaryFresh ? '重新总结' : '立即总结母对话'}
+                + 子会话
+              </button>
+              <button
+                type="button"
+                className="btn-outline inspector-trigger"
+                onClick={onToggleInspector}
+                aria-expanded={inspectorOpen}
+                aria-controls="workspace-inspector"
+              >
+                <WorkbenchIcon name="panel" size={16} />{inspectorOpen ? '收起成果' : '查看成果'}
               </button>
             </div>
-          </div>
-          {showParentSummary && parentThread.contextSummary && (
-            <div className="parent-memory-body">
-              <MarkdownView content={parentThread.contextSummary.text} />
+
+            <div className="spine-menu-section">
+              <span className="spine-menu-label">会话模式</span>
+              <select
+                className="select-mini"
+                style={{ width: '100%' }}
+                value={thread.mode}
+                disabled={isRunning}
+                onChange={async e => {
+                  const nextMode = e.target.value as ThreadMode;
+                  try {
+                    const updated = await studioApi.updateThread(thread.id, { mode: nextMode });
+                    onThreadUpdated(updated);
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : '模式切换失败');
+                  }
+                }}
+                aria-label="会话模式"
+              >
+                <option value="autopilot">自动拆解直播 (派发任务→拆子树→从无到有)</option>
+                <option value="chat">自由会话 (DeepSeek 直连)</option>
+                <option value="pipeline">研发流水线 (Codex→DeepSeek→Antigravity)</option>
+                <option value="major">重大双验收 (增加 Codex 复核)</option>
+              </select>
             </div>
-          )}
-        </div>
-      )}
+
+            {thread.mode !== 'chat' && thread.stages.length > 0 && (
+              <>
+                <div className="spine-menu-divider" />
+                <div className="spine-menu-section">
+                  <span className="spine-menu-label">
+                    阶段进度 {thread.stages.filter(stage => stage.status === 'completed').length}/{thread.stages.length}
+                    {thread.round > 0 && ` · 自循环 R${thread.round}/${thread.autoAdvance?.maxAutoRounds ?? 5}`}
+                  </span>
+                  {thread.stages.map(st => {
+                    const status = stagePresentationStatus(st, thread.status);
+                    const elapsed = formatDuration(st.startedAt, st.finishedAt ?? (isRunning ? null : thread.updatedAt), nowTick);
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        className="mem-row"
+                        style={{ textAlign: 'left', width: '100%', cursor: st.childThreadId ? 'pointer' : 'default' }}
+                        disabled={!st.childThreadId}
+                        onClick={() => st.childThreadId && onSelectThread(st.childThreadId)}
+                        title={st.childThreadId ? `进入子会话：${st.title}` : st.title}
+                      >
+                        <span className={stageDot({ ...st, status })} />
+                        <span className="nm">{st.actor} · {st.title}</span>
+                        <span className="meta">{elapsed}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        </details>
+      </header>
 
       <div className="chat-scroll" ref={scrollRef}>
+        {/* 上游记忆：一行可展开，不再占横幅高度 */}
+        {ancestors.length > 0 && (
+          <div className="mem-strip">
+            <button
+              type="button"
+              className="mem-toggle"
+              aria-expanded={ancestorsOpen}
+              onClick={() => setAncestorsOpen(v => !v)}
+              title={`上游 ${ancestors.length} 层：${[...ancestors].reverse().map(a => a.title).join(' ‹ ')}`}
+            >
+              <span className={ancestorStats.summarizedCount === ancestors.length ? 'dot ok' : 'dot'} />
+              <span>
+                承接上游 {ancestors.length}{ancestorsOmitted > 0 ? `+${ancestorsOmitted}` : ''} 层记忆
+                {' · '}{ancestorStats.summarizedCount} 层已总结
+                {' · '}{ancestorStats.totalMessages} 条记录
+              </span>
+              <WorkbenchIcon name="chevron-down" size={12} />
+            </button>
+            {ancestorsOpen && (
+              <div className="mem-list">
+                {ancestorsOmitted > 0 && (
+                  <div className="mem-omitted">
+                    更早的 {ancestorsOmitted} 层超出单次继承深度上限（{MAX_INHERITED_ANCESTOR_DEPTH} 层），本次未继承
+                  </div>
+                )}
+                {ancestorStats.list.map(item => (
+                  <div className="mem-row" key={item.ancestor.id} style={{ paddingLeft: 10 + (item.layer - 1) * 14 }}>
+                    <span className={item.fresh ? 'dot ok' : 'dot'} />
+                    <span className="lvl">上层 {item.layer}</span>
+                    <button
+                      type="button"
+                      className="nm"
+                      style={{ padding: 0 }}
+                      title={`打开「${item.ancestor.title}」`}
+                      onClick={() => onSelectThread(item.ancestor.id)}
+                    >
+                      {item.ancestor.title}
+                    </button>
+                    <span className="meta">{item.usableCount} 条 · {item.summarized ? '已总结' : '待总结'}</span>
+                    {item.ancestor.contextSummary && (
+                      <button
+                        type="button"
+                        className="act"
+                        onClick={() => setOpenAncestorId(prev => (prev === item.ancestor.id ? null : item.ancestor.id))}
+                      >
+                        {openAncestorId === item.ancestor.id ? '收起摘要' : '看摘要'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {parentThread && (
+                  <div className="mem-row">
+                    <span className="lvl">上层记忆</span>
+                    <button
+                      type="button"
+                      className="act"
+                      style={{ marginLeft: 'auto' }}
+                      disabled={summarizingParent || parentThread.status === 'running' || isRunning}
+                      onClick={() => void handleSummarizeParent()}
+                    >
+                      {summarizingParent ? '正在总结…' : parentSummaryFresh ? '重新总结上层' : '立即总结上层'}
+                    </button>
+                  </div>
+                )}
+                {openAncestorSummary?.contextSummary && (
+                  <div className="parent-memory-body" style={{ margin: '6px 8px 8px' }}>
+                    <div className="parent-memory-body-head">
+                      「{openAncestorSummary.title}」摘要 · 基于 {openAncestorSummary.contextSummary.messageCount} 条记录
+                    </div>
+                    <MarkdownView content={openAncestorSummary.contextSummary.text} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+
         {thread.messages.length === 0 ? (
           thread.mode === 'chat' ? (
             <div className="empty-hero">
@@ -561,9 +706,53 @@ export function ThreadWorkspace({
               idx < thread.messages.length - 1 &&
               msg.text.length > 260;
             const isExpanded = !canLiveCollapse || Boolean(expandedMsgIds[msg.id]);
+            const pendingQuestion = msg.kind === 'question' && thread.question?.status === 'pending' && thread.question.id === msg.id
+              ? thread.question
+              : null;
+
+            // 阶段分隔条：同一阶段的第一条消息前插一条，阶段信息随消息流往下读，不再抬头看顶栏
+            const prevMsg = idx > 0 ? thread.messages[idx - 1] : undefined;
+            const startsStage =
+              Boolean(msg.actor) &&
+              msg.role === 'assistant' &&
+              msg.kind !== 'error' &&
+              msg.kind !== 'question' &&
+              !(prevMsg && prevMsg.role === 'assistant' && prevMsg.actor === msg.actor);
+            const stageRecord = startsStage ? thread.stages.find(st => st.actor === msg.actor) ?? null : null;
+            const stageStatus = stageRecord ? stagePresentationStatus(stageRecord, thread.status) : null;
+            const stageElapsed = stageRecord
+              ? formatDuration(stageRecord.startedAt, stageRecord.finishedAt ?? (isRunning ? null : thread.updatedAt), nowTick)
+              : '';
+            const stageVerdict = !stageRecord
+              ? null
+              : msg.decision === 'PASS' || (thread.reviewDecision === 'PASS' && thread.status === 'completed' && stageRecord.actor === 'Antigravity')
+                ? { tone: 'pass', text: '通过' }
+                : stageStatus === 'running'
+                  ? { tone: 'run', text: '进行中' }
+                  : stageStatus === 'failed' || msg.decision === 'REWORK'
+                    ? { tone: 'err', text: '返工' }
+                    : stageStatus === 'completed'
+                      ? { tone: 'ok', text: '完成' }
+                      : null;
 
             return (
-              <div key={msg.id} className={`msg-card${msg.kind === 'error' ? ' error' : ''}`}>
+              <Fragment key={msg.id}>
+              {startsStage && (
+                <div className="stage-row">
+                  <span className="label">
+                    <span className={stageRecord ? stageDot({ ...stageRecord, status: stageStatus ?? stageRecord.status }) : 'dot'} />
+                    {stageRecord ? `${stageRecord.actor} · ${stageRecord.title}` : msg.actor}
+                  </span>
+                  <span className="rule" />
+                  {stageElapsed && <span className="meta mono">{stageElapsed}</span>}
+                  {stageVerdict?.tone === 'pass' ? (
+                    <span className="stage-stamp">通过</span>
+                  ) : stageVerdict ? (
+                    <span className={`verdict ${stageVerdict.tone}`}>{stageVerdict.text}</span>
+                  ) : null}
+                </div>
+              )}
+              <div className={`msg-card${msg.kind === 'error' ? ' error' : ''}${msg.kind === 'question' ? ' question' : ''}`}>
                 <div className="msg-card-hd">
                   <div className="msg-card-title">
                     {msg.actor && <span className={actorClass(msg.actor)}>{msg.actor}</span>}
@@ -580,39 +769,49 @@ export function ThreadWorkspace({
                       </span>
                     )}
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {canLiveCollapse && (
-                      <button
-                        type="button"
-                        className="btn-outline msg-collapse-btn"
-                        onClick={() => setExpandedMsgIds(prev => ({ ...prev, [msg.id]: !prev[msg.id] }))}
-                      >
-                        {isExpanded ? '收起详情' : '展开全文'}
-                      </button>
-                    )}
-                    {msg.artifactName && (
-                      <button
-                        type="button"
-                        className="btn-outline"
-                        onClick={() => onOpenDisplayTab('docs', msg.artifactName!)}
-                      >
-                        在右侧看文档
-                      </button>
-                    )}
-                    {msg.role === 'assistant' && msg.kind !== 'error' && (
-                      <button
-                        type="button"
-                        className="btn-outline"
-                        onClick={() => handleForkFromMessage(msg)}
-                        title="基于此回复创建一个子会话分支继续探讨"
-                      >
-                        + 派生子会话
-                      </button>
-                    )}
-                  </div>
+                  {/* 同级动作收进 ⋯，标题行只留一个可点的上下文入口 */}
+                  <details className="msg-more">
+                    <summary title="这条消息的更多操作" aria-label="这条消息的更多操作">
+                      <WorkbenchIcon name="more" size={15} />
+                    </summary>
+                    <div className="msg-more-body">
+                      {canLiveCollapse && (
+                        <button
+                          type="button"
+                          className="msg-more-item"
+                          onClick={() => setExpandedMsgIds(prev => ({ ...prev, [msg.id]: !prev[msg.id] }))}
+                        >
+                          {isExpanded ? '收起详情' : '展开全文'}
+                        </button>
+                      )}
+                      {msg.artifactName && (
+                        <button
+                          type="button"
+                          className="msg-more-item"
+                          onClick={() => onOpenDisplayTab('docs', msg.artifactName!)}
+                        >
+                          在右侧看文档
+                        </button>
+                      )}
+                      {msg.role === 'assistant' && msg.kind !== 'error' && msg.kind !== 'question' && (
+                        <button
+                          type="button"
+                          className="msg-more-item"
+                          onClick={() => handleForkFromMessage(msg)}
+                          title="基于此回复创建一个子会话分支继续探讨"
+                        >
+                          派生子会话
+                        </button>
+                      )}
+                    </div>
+                  </details>
                 </div>
 
-                {isExpanded ? (
+                {pendingQuestion ? (
+                  <div className="msg-card-body msg-card-question-body">
+                    <QuestionForm key={pendingQuestion.id} threadId={thread.id} question={pendingQuestion} onThreadUpdated={onThreadUpdated} />
+                  </div>
+                ) : isExpanded ? (
                   <div className="msg-card-body">
                     {msg.kind === 'error' ? msg.text : <MarkdownView content={msg.text} />}
                   </div>
@@ -662,6 +861,7 @@ export function ThreadWorkspace({
                   </div>
                 )}
               </div>
+              </Fragment>
             );
           })
         )}
@@ -677,6 +877,7 @@ export function ThreadWorkspace({
                 <span>{runningStage.title} · 正在实时执行</span>
               </div>
             </div>
+            {runningStage.liveText && <div className="live-headline">{buildLiveSummary(runningStage.liveText)}</div>}
             <details className="execution-details live-log-details"><summary>实时执行记录 <span className="execution-count">{runningStage.liveLogs?.length ?? 0} 条</span></summary>
             <div className="live-work-logs" ref={liveLogsRef}>
               {(runningStage.liveLogs && runningStage.liveLogs.length > 0
@@ -703,13 +904,36 @@ export function ThreadWorkspace({
         )}
       </div>
 
-      <div className="composer-wrap">
+      <div
+        className={`composer-wrap${dragActive ? ' composer-drag' : ''}`}
+        onDragOver={event => {
+          if (!event.dataTransfer?.types?.includes('Files')) return;
+          event.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={event => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          setDragActive(false);
+        }}
+        onDrop={handleDrop}
+      >
         <div className="composer-box">
           {(attachedDoc || pendingRefs.length > 0) && (
             <div className="composer-chips">
               {attachedDoc && (
                 <span className="attach-chip">
-                  <span>文档: {attachedDoc.name} ({attachedDoc.characters} 字)</span>
+                  {attachedDoc.kind === 'image' && attachedDoc.base64 && attachedDoc.mime ? (
+                    <>
+                      <img
+                        className="attach-thumb"
+                        src={`data:${attachedDoc.mime};base64,${attachedDoc.base64}`}
+                        alt={attachedDoc.name}
+                      />
+                      <span>图片: {attachedDoc.name}</span>
+                    </>
+                  ) : (
+                    <span>文档: {attachedDoc.name} ({attachedDoc.characters} 字)</span>
+                  )}
                   <button type="button" onClick={() => setAttachedDoc(null)}>×</button>
                 </span>
               )}
@@ -734,6 +958,7 @@ export function ThreadWorkspace({
             aria-label="会话输入"
             value={text}
             onChange={e => setText(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
@@ -747,7 +972,7 @@ export function ThreadWorkspace({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".md,.markdown,.txt,.json,.csv,.docx,.pdf"
+                accept=".md,.markdown,.txt,.json,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp,.gif"
                 style={{ display: 'none' }}
                 onChange={e => {
                   void handleFileUpload(e.target.files?.[0]);
@@ -758,26 +983,31 @@ export function ThreadWorkspace({
                 type="button"
                 className="btn-outline"
                 onClick={() => fileInputRef.current?.click()}
-                title="附加需求文档（MD/TXT/Word/PDF）"
+                title="附加文档或图片（MD/TXT/Word/PDF/PNG/JPG/WEBP/GIF），也可直接粘贴或拖入"
               >
-                + 文档
+                + 文档/图片
               </button>
               <select
                 className="select-mini"
-                value={thread.model}
+                value={modelOptions.includes(normalizeDeepSeekModel(thread.model, defaultModel)) ? normalizeDeepSeekModel(thread.model, defaultModel) : modelOptions[0]}
                 disabled={isRunning}
+                title={MODEL_HINTS[thread.model] ?? '选择 DeepSeek 模型'}
                 onChange={async e => {
                   const nextModel = e.target.value;
                   try {
                     const updated = await studioApi.updateThread(thread.id, { model: nextModel });
                     onThreadUpdated(updated);
-                  } catch { /* ignore */ }
+                  } catch (error) {
+                    setErrorMsg(error instanceof Error ? error.message : '切换模型失败');
+                  }
                 }}
                 aria-label="DeepSeek 模型"
               >
-                <option value="deepseek-flash">deepseek-flash</option>
-                <option value="deepseek-chat">deepseek-chat</option>
-                <option value="deepseek-reasoner">deepseek-reasoner</option>
+                {modelOptions.map(value => (
+                  <option key={value} value={value} title={MODEL_HINTS[value] ?? value}>
+                    {DEEPSEEK_MODEL_LABELS[value]}
+                  </option>
+                ))}
               </select>
             </div>
 

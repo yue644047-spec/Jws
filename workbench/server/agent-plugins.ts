@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, posix } from 'node:path';
-import type { PluginBlueprint, PluginSnapshot, PluginStatus, PluginTemplate } from '../shared/plugins.ts';
+import type { PluginBlueprint, PluginMarketSnapshot, PluginPackage, PluginSnapshot, PluginStatus, PluginTemplate } from '../shared/plugins.ts';
+import { PLUGIN_PACKAGE_FORMAT } from '../shared/plugins.ts';
+import { MARKET_CATEGORIES, MARKET_PRESETS } from './plugin-market.ts';
+import type { DshToolHost } from './dsh-plugins.ts';
 import { builtinAgentTools, parseToolArguments, type AgentToolContext, type AgentToolDefinition, type AgentToolRegistry } from './agent-tools.ts';
 import { resolveOnPath } from './executables.ts';
 import type { StudioConfig } from './config.ts';
@@ -22,6 +25,7 @@ const BUILTINS = [
   { id: 'verification', name: '项目验证', description: '运行项目已有测试、类型检查或 lint 脚本，返回退出码。', tools: ['run_tests'] },
   { id: 'knowledge', name: '知识检索', description: '通过同一份知识大脑服务检索当前项目、领域和全局资料。', tools: ['search_knowledge'] },
   { id: 'factory', name: '插件工厂', description: '按模板生成可立即调用的插件，保存预设并统一管理。', tools: ['create_plugin'] },
+  { id: 'dsh', name: 'DSH 插件', description: '调用 DeepSeek Harness 插件运行时中已安装的第三方工具。', tools: [] },
 ];
 const TEMPLATES: PluginSnapshot['templates'] = [
   { id: 'workspace_search', name: '项目资料搜索', description: '固定资料目录与文件模式，输入关键词即可检索。' },
@@ -57,8 +61,10 @@ function normalizeBlueprint(input: unknown): PluginBlueprint {
   if (pattern && (pattern.includes('..') || /^[\\/]|^[a-z]:/iu.test(pattern))) throw new AgentPluginError(400, '文件模式不能越过工作区');
   const script = body.script === undefined || body.script === '' ? undefined : text(body.script, '检查脚本', 80);
   if (script && !/^(?:test|typecheck|check|lint)(?::[a-z\d_.:-]+)?$/iu.test(script)) throw new AgentPluginError(400, '检查插件只支持 test、typecheck、check、lint 及其子脚本');
+  const source = body.source === undefined || body.source === '' ? undefined : text(body.source, '插件来源', 40);
+  if (source && !/^[a-z][a-z\d_]{0,39}$/u.test(source)) throw new AgentPluginError(400, '插件来源标识不合法');
   return { id, name: text(body.name, '插件名称', 60), description: text(body.description, '插件用途', 400), template,
-    ...(path ? { path } : {}), ...(pattern ? { pattern } : {}), ...(script ? { script } : {}),
+    ...(path ? { path } : {}), ...(pattern ? { pattern } : {}), ...(script ? { script } : {}), ...(source ? { source } : {}),
     createdAt: typeof body.createdAt === 'number' && Number.isFinite(body.createdAt) ? body.createdAt : Date.now() };
 }
 const FACTORY_TOOL: AgentToolDefinition = {
@@ -79,10 +85,12 @@ export class AgentPluginFactory {
   private readonly file: string;
   private readonly config: StudioConfig;
   private readonly brain: () => BrainLike | null;
+  private readonly dsh: DshToolHost | null;
   private state: PluginState | null = null;
-  constructor(config: StudioConfig, brain: () => BrainLike | null) {
+  constructor(config: StudioConfig, brain: () => BrainLike | null, dsh: DshToolHost | null = null) {
     this.config = config;
     this.brain = brain;
+    this.dsh = dsh;
     this.file = join(config.studioDataDir, 'plugins.json');
   }
   private load(): PluginState {
@@ -111,16 +119,55 @@ export class AgentPluginFactory {
   private enabled(id: string): boolean { return !this.load().disabled.includes(id); }
   snapshot(): PluginSnapshot {
     const state = this.load();
+    const dshSnapshot = this.dsh?.toolSnapshot() ?? null;
     const plugins: PluginStatus[] = BUILTINS.map(plugin => {
-      const reason = plugin.id === 'knowledge' && !this.brain() ? '知识大脑当前不可用，恢复共享服务后可用' : plugin.id === 'git' && !resolveOnPath('git') ? '本机未找到 Git' : null;
-      return { ...plugin, tools: [...plugin.tools], builtIn: true, enabled: this.enabled(plugin.id), available: !reason, reason };
+      const reason = plugin.id === 'knowledge' && !this.brain() ? '知识大脑当前不可用，恢复共享服务后可用'
+        : plugin.id === 'git' && !resolveOnPath('git') ? '本机未找到 Git'
+        : plugin.id === 'dsh' ? (!dshSnapshot ? 'DSH 插件运行时尚未配置' : !dshSnapshot.available ? dshSnapshot.reason : null)
+        : null;
+      const tools = plugin.id === 'dsh' ? (dshSnapshot?.tools.map(tool => `dsh_${tool.name}`) ?? []) : [...plugin.tools];
+      return { ...plugin, tools, builtIn: true, enabled: this.enabled(plugin.id), available: !reason, reason, source: null };
     });
     for (const custom of state.custom) {
       const dependency = plugins.find(p => p.tools.includes(TEMPLATE_TOOL[custom.template]))!;
       const reason = !dependency.enabled ? `依赖的「${dependency.name}」已停用` : dependency.reason;
-      plugins.push({ id: custom.id, name: custom.name, description: custom.description, builtIn: false, tools: [`plugin_${custom.id}`], enabled: this.enabled(custom.id), available: !reason, reason });
+      plugins.push({ id: custom.id, name: custom.name, description: custom.description, builtIn: false, tools: [`plugin_${custom.id}`], enabled: this.enabled(custom.id), available: !reason, reason, source: custom.source ?? null });
     }
     return { plugins, templates: TEMPLATES.map(t => ({ ...t })) };
+  }
+  marketplace(): PluginMarketSnapshot {
+    const installed = new Map<string, string>();
+    for (const plugin of this.load().custom) if (plugin.source) installed.set(plugin.source, plugin.id);
+    return {
+      items: MARKET_PRESETS.map(preset => ({ ...preset, tags: [...preset.tags], installedId: installed.get(preset.id) ?? null })),
+      categories: MARKET_CATEGORIES.map(category => ({ ...category })),
+    };
+  }
+  installMarket(presetId: string): PluginSnapshot {
+    const preset = MARKET_PRESETS.find(item => item.id === presetId);
+    if (!preset) throw new AgentPluginError(404, '市场中不存在该插件');
+    const state = this.load();
+    if (state.custom.some(item => item.source === preset.id)) throw new AgentPluginError(409, '该市场插件已安装，可在插件列表中管理');
+    const id = `market_${preset.id}`;
+    if (state.custom.some(item => item.id === id)) throw new AgentPluginError(409, `插件标识 ${id} 已被其他插件占用，请先删除或改名后再安装`);
+    return this.create({ id, name: preset.name, description: preset.description, template: preset.template,
+      ...(preset.path ? { path: preset.path } : {}), ...(preset.pattern ? { pattern: preset.pattern } : {}), ...(preset.script ? { script: preset.script } : {}),
+      source: preset.id });
+  }
+  exportPackage(id: string): PluginPackage {
+    const plugin = this.load().custom.find(item => item.id === id);
+    if (!plugin) throw new AgentPluginError(404, '只能导出已保存的自建插件');
+    return { format: PLUGIN_PACKAGE_FORMAT, version: 1, exportedAt: Date.now(), plugin: { ...plugin } };
+  }
+  importPackage(input: unknown): PluginSnapshot {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new AgentPluginError(400, '插件包必须为对象');
+    const body = input as Record<string, unknown>;
+    if (body.format !== PLUGIN_PACKAGE_FORMAT || body.version !== 1) throw new AgentPluginError(400, '不是可识别的 Jws 插件包（format=jws-plugin, version=1）');
+    const blueprint = normalizeBlueprint(body.plugin);
+    // 市场来源只在本机安装时记录；导入包按自建插件处理，避免跨设备错误关联。
+    const config = { ...blueprint };
+    delete config.source;
+    return this.create(config);
   }
   setEnabled(id: string, enabled: unknown): PluginSnapshot {
     const state = this.load();
@@ -149,21 +196,41 @@ export class AgentPluginFactory {
     const core = builtinAgentTools({ ...context, brain: this.brain(), searchRoots: [this.config.jwsRoot, join(this.config.jwsRoot, 'desktop'), context.cwd] });
     const usable = () => core.filter(tool => this.enabled(tool.plugin));
     const customTools = () => this.load().custom.filter(plugin => this.enabled(plugin.id) && usable().some(t => t.definition.function.name === TEMPLATE_TOOL[plugin.template]));
+    const dshToolsNow = () => {
+      if (!this.enabled('dsh')) return null;
+      const snapshot = this.dsh?.toolSnapshot() ?? null;
+      return snapshot?.available ? snapshot.tools : null;
+    };
     return {
-      definitions: () => [
-        ...usable().map(tool => tool.definition),
-        ...(this.enabled('factory') ? [FACTORY_TOOL] : []),
-        ...customTools().map(plugin => ({ type: 'function' as const, function: {
-          name: `plugin_${plugin.id}`, description: `${plugin.name}：${plugin.description}`,
-          parameters: { type: 'object', properties: { input: { type: 'string', description: plugin.template === 'web_reader' ? '公开 HTTPS 网址' : plugin.template === 'document_reader' ? '工作区内文档相对路径' : '搜索关键词' } }, required: plugin.template === 'project_check' ? [] : ['input'], additionalProperties: false },
-        } })),
-      ],
+      definitions: () => {
+        const dshTools = dshToolsNow() ?? [];
+        return [
+          ...usable().map(tool => tool.definition),
+          ...(this.enabled('factory') ? [FACTORY_TOOL] : []),
+          ...customTools().map(plugin => ({ type: 'function' as const, function: {
+            name: `plugin_${plugin.id}`, description: `${plugin.name}：${plugin.description}`,
+            parameters: { type: 'object', properties: { input: { type: 'string', description: plugin.template === 'web_reader' ? '公开 HTTPS 网址' : plugin.template === 'document_reader' ? '工作区内文档相对路径' : '搜索关键词' } }, required: plugin.template === 'project_check' ? [] : ['input'], additionalProperties: false },
+          } })),
+          ...dshTools
+            .filter(tool => !usable().some(core => core.definition.function.name === `dsh_${tool.name}`))
+            .map(tool => ({ type: 'function' as const, function: {
+              name: `dsh_${tool.name}`, description: `[DSH 插件] ${tool.description}`,
+              parameters: tool.parameters,
+            } })),
+        ];
+      },
       execute: async (name, json) => {
         context.signal?.throwIfAborted();
         const args = parseToolArguments(json);
         if (name === 'create_plugin' && this.enabled('factory')) {
           this.create(args);
           return { output: `插件已创建并注册，可在下一步调用 plugin_${String(args.id).trim()}；插件预设已保存。` };
+        }
+        const dshTools = dshToolsNow();
+        if (name.startsWith('dsh_') && dshTools) {
+          const tool = dshTools.find(item => `dsh_${item.name}` === name);
+          if (!tool || !this.dsh) throw new AgentPluginError(404, `DSH 插件工具不存在或已停用：${name}`);
+          return await this.dsh.executeTool(tool.name, args);
         }
         const original = usable().find(tool => tool.definition.function.name === name);
         if (original) return await original.execute(args);

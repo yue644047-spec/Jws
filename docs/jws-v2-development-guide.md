@@ -1,5 +1,7 @@
 # Jws v2 完整架构与开发文档
 
+> **文档定位（目标态蓝本）**：本篇保留为 v2 目标态设计蓝本（其中 MySQL 向量主库、GraphRAG 多跳、Domain Packs 完整体系、Tuner Eval Gate、语音唤醒等条目仍属目标或部分实现）。**当前运行态架构与真实能力清单请以 [系统总体架构 v4](system-design-v4.md) 与 [系统总体架构 v3](system-design-v3.md) 为准。**
+
 > 开源组件与代码改动位置见[选型与改造映射](open-source-integration-and-change-map.md)，包含日常事项、项目管理及其余六个方向的实施落点。
 
 > 2026-12-03 工程交付增量：[工作项与交付验收](project-management-agent.md#工作项与交付验收)已接通需求版本、依赖、实际 Studio 研发、交付副本与逐条人工验收。工程进度来自有效验收；研发模型 PASS 后仍需用户确认。通用领域执行器及其余目标能力继续按实施清单推进。

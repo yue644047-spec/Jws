@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jws 工作台界面总体设计 v1 · 演示</title>
+<style>
+  :root {
+    --bg:#f6f7f9; --panel:#ffffff; --panel-soft:#f2f4f7; --line:#e4e7ec; --line-soft:#eef0f4;
+    --ink:#111827; --ink-2:#374151; --muted:#606b7a; --sel:#e9edf4; --hover:rgba(15,23,42,.045);
+    --blue:#2563eb; --blue-soft:#eff6ff; --green:#15803d; --green-soft:#ecfdf3;
+    --amber:#966300; --amber-soft:#fffbeb; --red:#c91f2d; --red-soft:#fef2f2;
+    --add:#ecfdf3; --del:#fef2f2;
+    --shadow-sm:0 1px 2px rgba(15,23,42,.05),0 1px 1px rgba(15,23,42,.03);
+    color-scheme:light;
+  }
+  [data-theme="dark"] {
+    --bg:#0c0e13; --panel:#131720; --panel-soft:#1a1f2c; --line:#252c3b; --line-soft:#1d2230;
+    --ink:#f1f5f9; --ink-2:#cbd5e1; --muted:#94a3b8; --sel:#202737; --hover:rgba(255,255,255,.055);
+    --blue:#60a5fa; --blue-soft:rgba(96,165,250,.14); --green:#4ade80; --green-soft:rgba(74,222,128,.13);
+    --amber:#fbbf24; --amber-soft:rgba(251,191,36,.14); --red:#f87171; --red-soft:rgba(248,113,113,.14);
+    --add:rgba(74,222,128,.14); --del:rgba(248,113,113,.14);
+    --shadow-sm:0 1px 3px rgba(0,0,0,.32);
+    color-scheme:dark;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; }
+  body {
+    background:var(--bg); color:var(--ink); overflow:hidden;
+    font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-variant-numeric:tabular-nums; }
+  .app { display:grid; grid-template-columns:224px minmax(0,1fr); height:100%; }
+
+  /* ── 导航 ── */
+  .nav { background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+  .nav-head { padding:14px 14px 10px; display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--line-soft); }
+  .logo { width:22px; height:22px; border-radius:6px; background:var(--blue); color:#fff; display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .nav-head b { font-size:12.5px; font-weight:600; }
+  .nav-head span { font-size:11px; color:var(--muted); margin-left:auto; }
+  .nav-body { flex:1; overflow:auto; padding:8px 8px 12px; }
+  .grp { margin-top:10px; }
+  .grp:first-child { margin-top:2px; }
+  .grp-t { font-size:10.5px; font-weight:600; color:var(--muted); letter-spacing:.06em; padding:0 8px 5px; }
+  .nav-item {
+    width:100%; display:flex; align-items:center; gap:9px; padding:6px 8px; border:0; border-radius:6px;
+    background:transparent; color:var(--ink-2); font-size:12.5px; cursor:pointer; text-align:left;
+  }
+  .nav-item:hover { background:var(--hover); }
+  .nav-item[aria-current="page"] { background:var(--blue-soft); color:var(--blue); font-weight:600; }
+  .nav-item .ico { width:15px; height:15px; flex:none; opacity:.85; }
+  .nav-item .cnt { margin-left:auto; font-size:10.5px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .nav-item[aria-current="page"] .cnt { color:var(--blue); }
+  .nav-foot { border-top:1px solid var(--line-soft); padding:9px 14px; display:flex; align-items:center; gap:8px; }
+  .nav-foot span { font-size:11px; color:var(--muted); }
+  .todo { margin-left:auto; font-size:10.5px; color:var(--amber); background:var(--amber-soft); border-radius:999px; padding:1px 7px; font-weight:600; }
+
+  /* ── 主区 ── */
+  .main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .topbar {
+    height:52px; flex:none; display:flex; align-items:center; gap:12px; padding:0 16px;
+    background:var(--panel); border-bottom:1px solid var(--line);
+  }
+  .topbar h1 { font-size:15px; font-weight:600; letter-spacing:-.01em; }
+  .topbar .sub { font-size:12px; color:var(--muted); }
+  .top-ctl { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .seg { display:flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+  .seg button { border:0; background:transparent; color:var(--ink-2); font-size:11.5px; padding:5px 9px; cursor:pointer; border-right:1px solid var(--line); }
+  .seg button:last-child { border-right:0; }
+  .seg button[aria-pressed="true"] { background:var(--blue-soft); color:var(--blue); font-weight:600; }
+  .ghost { border:1px solid var(--line); background:var(--panel); color:var(--ink-2); border-radius:7px; padding:5px 10px; font-size:11.5px; cursor:pointer; }
+  .ghost:hover { background:var(--panel-soft); }
+  .lights { display:flex; gap:6px; align-items:center; padding-right:4px; }
+  .lights i { width:7px; height:7px; border-radius:50%; display:block; }
+  .ok { background:var(--green); } .warn { background:var(--amber); } .bad { background:var(--red); }
+
+  .stage { flex:1; min-height:0; overflow:hidden; }
+  .scroll { height:100%; overflow:auto; }
+
+  /* ── 骨架 A：会话三栏 ── */
+  .three { display:grid; grid-template-columns:208px minmax(0,1fr) 300px; height:100%; min-height:0; }
+  .tree { border-right:1px solid var(--line); background:var(--panel); overflow:auto; padding:8px; }
+  .tree-h { font-size:10.5px; color:var(--muted); font-weight:600; letter-spacing:.05em; padding:6px 8px; }
+  .tnode { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-2); padding:5px 8px; border-radius:6px; cursor:pointer; }
+  .tnode:hover { background:var(--hover); }
+  .tnode.on { background:var(--sel); color:var(--ink); font-weight:600; }
+  .tnode.d1 { padding-left:22px; } .tnode.d2 { padding-left:34px; }
+  .tnode .d { width:6px; height:6px; border-radius:50%; flex:none; }
+
+  .thread { display:flex; flex-direction:column; min-width:0; min-height:0; background:var(--bg); }
+  .spine { height:48px; flex:none; display:flex; align-items:center; gap:10px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); }
+  .chain { display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); min-width:0; overflow:hidden; }
+  .chain b { color:var(--ink); font-weight:600; font-size:12.5px; }
+  .st { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:600; }
+  .st .dot { width:7px; height:7px; border-radius:50%; }
+  .spine .grow { flex:1; }
+  .btn-primary { border:0; border-radius:6px; background:var(--blue); color:#fff; font-size:12px; font-weight:600; padding:6px 12px; cursor:pointer; }
+  .btn-primary:hover { filter:brightness(1.06); }
+  .btn-ghost-sm { border:1px solid var(--line); background:transparent; color:var(--ink-2); border-radius:6px; padding:5px 8px; font-size:11.5px; cursor:pointer; }
+
+  .stream { flex:1; overflow:auto; padding:14px 18px 8px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:560px; }
+  .msg .who { font-size:11px; color:var(--muted); margin-bottom:3px; }
+  .msg .bd { font-size:13.5px; line-height:1.65; letter-spacing:-.01em; color:var(--ink-2); }
+  .msg.me { margin-left:auto; }
+  .msg.me .bd { background:var(--blue-soft); border-radius:8px; padding:8px 11px; color:var(--ink); }
+  .divider { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--muted); }
+  .divider .ln { flex:1; height:1px; background:var(--line); }
+  .divider b { font-weight:600; color:var(--ink-2); font-size:11.5px; }
+  .seal { font-size:10.5px; font-weight:600; border:1px solid currentColor; border-radius:4px; padding:0 5px; line-height:16px; }
+  .run-card { border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:9px 11px; max-width:560px; box-shadow:var(--shadow-sm); }
+  .run-card .rc-h { display:flex; align-items:center; gap:7px; font-size:11.5px; font-weight:600; color:var(--ink-2); }
+  .pulse { width:7px; height:7px; border-radius:50%; background:var(--blue); animation:pulse 4s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+  .console { margin-top:7px; font-size:11px; color:var(--muted); line-height:1.7; }
+  .console em { font-style:normal; color:var(--muted); }
+  .composer { flex:none; padding:10px 18px 14px; }
+  .composer .box { border:1px solid var(--line); background:var(--panel); border-radius:9px; padding:9px 11px; display:flex; align-items:center; gap:8px; box-shadow:var(--shadow-sm); }
+  .composer .ph { flex:1; font-size:12.5px; color:var(--muted); }
+  .release { margin:0 18px 10px; flex:none; border:1px solid var(--green); background:var(--green-soft); border-radius:8px; padding:8px 11px; display:flex; align-items:center; gap:8px; font-size:12px; color:var(--green); }
+  .release .btn-primary { background:var(--green); }
+
+  .inspector { border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  .insp-head { height:42px; flex:none; display:flex; align-items:center; gap:4px; padding:0 10px; border-bottom:1px solid var(--line-soft); }
+  .insp-head button { border:0; background:transparent; color:var(--muted); font-size:11.5px; padding:5px 8px; border-radius:5px; cursor:pointer; }
+  .insp-head button[aria-pressed="true"] { background:var(--sel); color:var(--ink); font-weight:600; }
+  .insp-body { flex:1; overflow:auto; padding:10px 12px; font-size:12px; color:var(--ink-2); }
+  .diff { font-family:ui-monospace,Consolas,monospace; font-size:11px; line-height:1.75; border:1px solid var(--line-soft); border-radius:6px; overflow:hidden; }
+  .diff div { padding:0 8px; white-space:pre; }
+  .diff .add { background:var(--add); } .diff .del { background:var(--del); }
+  .doc-h { font-size:12.5px; font-weight:600; margin-bottom:6px; }
+  .doc-p { font-size:12px; color:var(--muted); line-height:1.7; }
+
+  /* ── 骨架 B：列表 + 详情 ── */
+  .listdetail { display:grid; grid-template-columns:340px minmax(0,1fr); height:100%; min-height:0; }
+  .listpane { border-right:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  .lp-head { padding:12px 14px; border-bottom:1px solid var(--line-soft); }
+  .lp-head .t { font-size:13px; font-weight:600; }
+  .lp-head .s { font-size:11.5px; color:var(--muted); margin-top:2px; }
+  .lp-row { display:flex; gap:9px; padding:10px 14px; border-bottom:1px solid var(--line-soft); cursor:pointer; align-items:flex-start; }
+  .lp-row:hover { background:var(--hover); }
+  .lp-row.on { background:var(--blue-soft); }
+  .lp-row .dot { width:7px; height:7px; border-radius:50%; margin-top:6px; flex:none; }
+  .lp-row .n { font-size:12.5px; font-weight:600; }
+  .lp-row .m { font-size:11px; color:var(--muted); }
+  .lp-row .tm { margin-left:auto; font-size:10.5px; color:var(--muted); white-space:nowrap; }
+  .detailpane { display:flex; flex-direction:column; min-height:0; background:var(--bg); }
+  .dp-head { padding:14px 18px 10px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .dp-head h2 { font-size:15px; font-weight:600; display:flex; align-items:center; gap:9px; }
+  .dp-body { flex:1; overflow:auto; padding:14px 18px; display:grid; gap:12px; }
+  .card { border:1px solid var(--line); background:var(--panel); border-radius:8px; padding:11px 13px; }
+  .card h3 { font-size:12px; font-weight:600; color:var(--muted); letter-spacing:.03em; margin-bottom:7px; }
+  .kv { display:grid; grid-template-columns:96px minmax(0,1fr); gap:5px 10px; font-size:12.5px; }
+  .kv dt { color:var(--muted); font-size:11.5px; }
+  .kv dd { color:var(--ink-2); }
+  .dp-foot { flex:none; border-top:1px solid var(--line); background:var(--panel); padding:10px 18px; display:flex; gap:8px; align-items:center; }
+  .dp-foot .grow { flex:1; }
+
+  /* ── 骨架 C：系统面板 ── */
+  .panelc { height:100%; overflow:auto; }
+  .panelc .inner { max-width:880px; margin:0 auto; padding:18px; display:grid; gap:12px; }
+  .pc-card { border:1px solid var(--line); background:var(--panel); border-radius:10px; overflow:hidden; }
+  .pc-row { display:flex; align-items:center; gap:10px; padding:11px 14px; border-bottom:1px solid var(--line-soft); }
+  .pc-row:last-child { border-bottom:0; }
+  .pc-row .lbl { font-size:12.5px; font-weight:600; }
+  .pc-row .hint { font-size:11px; color:var(--muted); }
+  .pc-row .right { margin-left:auto; display:flex; align-items:center; gap:8px; }
+  .pill { font-size:10.5px; font-weight:600; border-radius:999px; padding:2px 8px; }
+  .pill.g { color:var(--green); background:var(--green-soft); } .pill.a { color:var(--amber); background:var(--amber-soft); } .pill.r { color:var(--red); background:var(--red-soft); }
+  .sw { width:32px; height:18px; border-radius:999px; background:var(--green); position:relative; }
+  .sw::after { content:''; position:absolute; top:2px; right:2px; width:14px; height:14px; border-radius:50%; background:#fff; }
+
+  /* ── 规范页 ── */
+  .tokens { max-width:980px; margin:0 auto; padding:18px; display:grid; gap:14px; }
+  .tok-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; }
+  .tok { border:1px solid var(--line); border-radius:8px; overflow:hidden; background:var(--panel); }
+  .tok .sw2 { height:38px; }
+  .tok .in { padding:6px 9px; font-size:11px; }
+  .tok .in b { display:block; font-size:11.5px; font-weight:600; }
+  .tok .in span { color:var(--muted); font-family:ui-monospace,Consolas,monospace; font-size:10.5px; }
+  .states { display:grid; gap:7px; }
+  .state-row { display:flex; align-items:center; gap:10px; font-size:12.5px; }
+  .state-row .use { color:var(--muted); font-size:11.5px; }
+
+  .note { font-size:11.5px; color:var(--muted); }
+  .skeleton-tag { font-size:10.5px; font-weight:600; color:var(--muted); border:1px solid var(--line); border-radius:5px; padding:1px 6px; }
+  @media (max-width:1180px) {
+    .three { grid-template-columns:176px minmax(0,1fr) 260px; }
+  }
+  @media (max-width:1000px) {
+    .app { grid-template-columns:64px minmax(0,1fr); }
+    .nav-head b, .nav-head span, .nav-item .lbl, .grp-t, .nav-foot span, .todo { display:none; }
+    .nav-item { justify-content:center; }
+    .three { grid-template-columns:minmax(0,1fr); }
+    .tree, .inspector { display:none; }
+    .listdetail { grid-template-columns:minmax(0,1fr); }
+    .listpane { display:none; }
+  }
+  @media (prefers-reduced-motion:reduce) { .pulse { animation:none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="nav" aria-label="主功能导航">
+    <div class="nav-head"><span class="logo">J</span><b>个人工作台</b><span>v1</span></div>
+    <div class="nav-body" id="navbody"></div>
+    <div class="nav-foot"><span>待我处理</span><b class="todo" style="display:inline">7</b></div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <h1 id="vtitle">会话</h1>
+        <div class="sub" id="vsub">当前对话与研发流水线</div>
+      </div>
+      <div class="top-ctl">
+        <div class="seg" id="statseg" role="group" aria-label="切换会话状态">
+          <button type="button" data-state="running" aria-pressed="true">进行中</button>
+          <button type="button" data-state="pass" aria-pressed="false">通过</button>
+          <button type="button" data-state="rework" aria-pressed="false">返工</button>
+          <button type="button" data-state="waiting" aria-pressed="false">待人工</button>
+        </div>
+        <div class="lights" title="Hub / 工作台服务 / 手机通道"><i class="ok"></i><i class="ok"></i><i class="warn"></i></div>
+        <button type="button" class="ghost" id="theme">深色</button>
+      </div>
+    </header>
+    <div class="stage" id="stage"></div>
+  </div>
+</div>
+
+<script>
+const ICONS = {
+  workspace:'M3 5h18v14H3zM8 9h8M8 13h5',
+  projects:'M3 7a2 2 0 012-2h5l2 2h7a2 2 0 012 2v10H3z',
+  work:'M12 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM6 15.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM18 15.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM12 10.5v2l-6 3M12 12.5l6 3',
+  matters:'M9 11l3 3 9-9M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11',
+  inbox:'M4 4l-2 10v6h20v-6l-2-10zM2 14h6l2 3h4l2-3h6',
+  vault:'M4 6a3 3 0 013-3h13v16H7a3 3 0 00-3 3zM8 7h8M8 11h6',
+  knowledge:'M12 3v3M12 18v3M3 12h3M18 12h3M12 8a4 4 0 100 8 4 4 0 000-8z',
+  crypto:'M3 17l6-6 4 4 8-8M17 7h4v4',
+  mobile:'M6 2h12v20H6zM10 18h4',
+  brain:'M4 6h16v5H4zM4 13h16v5H4zM8 8.5h.01M8 15.5h.01',
+  settings:'M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3'
+};
+const GROUPS = [
+  { label:'推进', views:['workspace','projects','work','matters'] },
+  { label:'素材', views:['inbox','vault','knowledge'] },
+  { label:'研究', views:['crypto'] },
+  { label:'系统', views:['mobile','brain','settings'] }
+];
+const VIEWS = {
+  workspace:{label:'会话', sub:'当前对话与研发流水线', skel:'A', demo:'workspace', count:3},
+  projects:{label:'项目', sub:'目标、需求、里程碑、工时', skel:'B', demo:'projects', count:2},
+  work:{label:'协作', sub:'交办与任务树', skel:'B', demo:'listdetail'},
+  matters:{label:'事项', sub:'待办、提醒、草稿确认', skel:'B', demo:'listdetail', count:5},
+  inbox:{label:'收集箱', sub:'手机上报原文', skel:'B', demo:'listdetail', count:12},
+  vault:{label:'资料库', sub:'文档与引用', skel:'B', demo:'listdetail', count:8},
+  knowledge:{label:'知识大脑', sub:'记忆、召回、教训升格', skel:'B', demo:'listdetail'},
+  crypto:{label:'币圈研究', sub:'行情、事件、预警、复盘', skel:'B', demo:'listdetail', count:2},
+  mobile:{label:'手机连接', sub:'配对、通道、投递回执', skel:'C', demo:'mobile'},
+  brain:{label:'迭代中心', sub:'流量、预算、策略版本', skel:'C', demo:'panelc'},
+  settings:{label:'设置', sub:'模型、主题、快捷键', skel:'C', demo:'panelc'},
+  tokens:{label:'设计规范', sub:'令牌、状态语言、骨架', skel:'—', demo:'tokens'}
+};
+const STATE_TEXT = {
+  running:{word:'进行中 · 开发', color:'var(--blue)', action:'继续'},
+  pass:{word:'通过', color:'var(--green)', action:'提交交付'},
+  rework:{word:'需返工', color:'var(--red)', action:'按意见返工'},
+  waiting:{word:'待你确认', color:'var(--amber)', action:'确认并继续'}
+};
+
+const state = { view:'workspace', state:'running', mode:'process', theme:'light', picked:0 };
+
+function icon(name) {
+  const d = ICONS[name] || ICONS.settings;
+  return `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+
+function renderNav() {
+  const body = document.getElementById('navbody');
+  let html = '';
+  for (const g of GROUPS) {
+    html += `<div class="grp"><div class="grp-t">${g.label}</div>`;
+    for (const id of g.views) {
+      const v = VIEWS[id];
+      html += `<button type="button" class="nav-item" data-view="${id}" ${state.view === id ? 'aria-current="page"' : ''}>
+        ${icon(id)}<span class="lbl">${v.label}</span>${v.count ? `<span class="cnt">${v.count}</span>` : ''}</button>`;
+    }
+    html += '</div>';
+  }
+  html += `<div class="grp"><div class="grp-t">参考</div>
+    <button type="button" class="nav-item" data-view="tokens" ${state.view === 'tokens' ? 'aria-current="page"' : ''}>
+    ${icon('settings')}<span class="lbl">设计规范</span></button></div>`;
+  body.innerHTML = html;
+  for (const b of body.querySelectorAll('.nav-item')) b.addEventListener('click', () => go(b.dataset.view));
+}
+
+function go(view) {
+  state.view = view;
+  renderNav();
+  const v = VIEWS[view];
+  document.getElementById('vtitle').textContent = v.label;
+  document.getElementById('vsub').textContent = v.sub + (v.skel === '—' ? '' : ' · 骨架 ' + v.skel);
+  document.getElementById('stage').innerHTML = renderView(v);
+  bindStage();
+}
+
+function renderView(v) {
+  if (v.demo === 'workspace') return skeletonA();
+  if (v.demo === 'projects') return skeletonB(true);
+  if (v.demo === 'listdetail') return skeletonB(false);
+  if (v.demo === 'mobile') return skeletonC(true);
+  if (v.demo === 'panelc') return skeletonC(false);
+  return tokensPage();
+}
+
+/* ── 骨架 A ── */
+function skeletonA() {
+  const st = STATE_TEXT[state.state];
+  const running = state.state === 'running';
+  const sealColor = state.state === 'pass' ? 'var(--green)' : state.state === 'rework' ? 'var(--red)' : 'var(--muted)';
+  const sealWord = state.state === 'pass' ? '通过' : state.state === 'rework' ? '返工' : '未验收';
+  return `
+  <div class="three">
+    <div class="tree">
+      <div class="tree-h">项目与会话</div>
+      <div class="tnode on">${icon('projects')} Jws</div>
+      <div class="tnode d1">${icon('workspace')} 工作台总体设计</div>
+      <div class="tnode d2"><i class="d" style="background:var(--blue)"></i>界面骨架与令牌</div>
+      <div class="tnode d2"><i class="d" style="background:var(--muted)"></i>导航分组调整</div>
+      <div class="tnode d1">${icon('workspace')} 币圈事件窗口</div>
+      <div class="tnode">${icon('projects')} luyou</div>
+      <div class="tnode d1">${icon('workspace')} 双验收闸门</div>
+    </div>
+
+    <div class="thread">
+      <div class="spine">
+        <span class="chain">Jws <span>›</span> 工作台总体设计 <span>›</span> <b>界面骨架与令牌</b></span>
+        <span class="grow"></span>
+        <span class="st" style="color:${st.color}"><i class="dot" style="background:${st.color};${running ? 'animation:pulse 4s ease-in-out infinite' : ''}"></i>${st.word}</span>
+        <span class="note mono">02:41</span>
+        <button type="button" class="btn-primary">${st.action}</button>
+        <button type="button" class="btn-ghost-sm" aria-label="更多会话操作">⋯</button>
+      </div>
+
+      <div class="stream">
+        <div class="msg me"><div class="who">你</div><div class="bd">重新做一下总体设计，先架构再界面。左侧会话栏层级要能无限嵌套。</div></div>
+
+        <div class="divider"><b>Codex · 规划</b><span class="ln"></span><span>00:38</span><span class="seal" style="color:var(--green)">通过</span></div>
+        <div class="msg"><div class="who">Codex</div><div class="bd">拆成三步：钉住进程与数据归属 → 定三套页面骨架 → 落导航分组。未动任何代码。</div></div>
+
+        <div class="divider"><b>DeepSeek · 开发</b><span class="ln"></span><span class="mono">${running ? '进行中' : '04:12'}</span><span class="seal" style="color:${sealColor}">${sealWord}</span></div>
+        <div class="msg"><div class="who">DeepSeek</div><div class="bd">写完 <span class="mono">docs/system-design-v3.md</span> 与 <span class="mono">docs/interface-design-v1.md</span>，界面演示页按三套骨架实现。</div></div>
+
+        ${running ? `<div class="run-card">
+          <div class="rc-h"><i class="pulse"></i>正在写 <span class="mono">diagrams/interface-design/index.html</span></div>
+          <div class="console"><em>01</em> 写入导航分组与令牌<br><em>02</em> 三套骨架渲染函数<br><em>03</em> 状态切换与主题</div>
+        </div>` : ''}
+        ${state.state === 'rework' ? `<div class="run-card" style="border-color:var(--red)">
+          <div class="rc-h" style="color:var(--red)">Antigravity 要求返工</div>
+          <div class="console">检查器模式切换后未恢复滚动位置；<span class="mono">session-sidebar.css</span> 仍未接入。</div>
+        </div>` : ''}
+        ${state.state === 'waiting' ? `<div class="run-card" style="border-color:var(--amber)">
+          <div class="rc-h" style="color:var(--amber)">待你确认</div>
+          <div class="console">两级验收已通过，是否推送本轮可归属、内容未变化的文件？</div>
+        </div>` : ''}
+      </div>
+
+      ${state.state === 'pass' ? `<div class="release">验收通过 · 3 个文件待交付<button type="button" class="btn-primary" style="margin-left:auto">提交并推送</button></div>` : ''}
+      <div class="composer"><div class="box"><span class="ph">输入需求，或写补充说明…</span><button type="button" class="btn-primary">发送</button></div></div>
+    </div>
+
+    <div class="inspector">
+      <div class="insp-head">
+        <button type="button" data-mode="process" aria-pressed="${state.mode === 'process'}">看过程</button>
+        <button type="button" data-mode="output" aria-pressed="${state.mode === 'output'}">看产出</button>
+      </div>
+      <div class="insp-body">${state.mode === 'process' ? `
+        <div class="doc-h">实况 · 第 3 步</div>
+        <div class="diff">
+          <div class="add">+ 写入 docs/system-design-v3.md</div>
+          <div class="add">+ 进程表：Hub 7788 / 工作台随机端口</div>
+          <div class="del">- 旧文档：MySQL + GraphRAG 架构图</div>
+          <div class="add">+ 未落地清单单独成节</div>
+        </div>
+        <p class="doc-p" style="margin-top:10px">轨迹按阶段折叠；失败行右侧带一句原因，不只给状态码。</p>` : `
+        <div class="doc-h">产出 · 本轮文件</div>
+        <p class="doc-p"><span class="mono">docs/system-design-v3.md</span><br>系统总体设计，含 13 个数据目录归属表。</p>
+        <p class="doc-p" style="margin-top:8px"><span class="mono">docs/interface-design-v1.md</span><br>界面总体设计，三套骨架 + 令牌 + 状态语言。</p>
+        <p class="doc-p" style="margin-top:8px"><span class="mono">diagrams/interface-design/index.html</span><br>本页：可点导航、可切状态与主题。</p>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ── 骨架 B ── */
+function skeletonB(isProjects) {
+  const rows = isProjects ? [
+    { n:'Jws 工作台总体设计', m:'进行中 · DeepSeek 开发中', c:'var(--blue)', t:'刚刚' },
+    { n:'币圈事件窗口与动态权重', m:'待你确认 · 2 项待验收', c:'var(--amber)', t:'12 分钟' },
+    { n:'luyou 双验收闸门', m:'通过 · 可交付', c:'var(--green)', t:'昨天' },
+    { n:'手机提醒投递核对', m:'需返工 · 回执缺失', c:'var(--red)', t:'昨天' }
+  ] : [
+    { n:'把左侧会话栏做成无限嵌套', m:'待你确认 · 来自手机上报', c:'var(--amber)', t:'09:12' },
+    { n:'明天 10 点前回复标书初稿', m:'进行中 · 已生成草稿', c:'var(--blue)', t:'08:40' },
+    { n:'核对 11 月工时明细', m:'待开始 · 6 条待补记', c:'var(--muted)', t:'昨天' },
+    { n:'BTC 24 小时预测复盘', m:'完成 · 方向正确', c:'var(--green)', t:'昨天' }
+  ];
+  const p = rows[Math.min(state.picked, rows.length - 1)];
+  return `
+  <div class="listdetail">
+    <div class="listpane">
+      <div class="lp-head"><div class="t">${isProjects ? '项目' : VIEWS[state.view].label}</div><div class="s">共 ${rows.length} 条 · 按状态排序</div></div>
+      ${rows.map((r, i) => `<div class="lp-row ${i === state.picked ? 'on' : ''}" data-pick="${i}">
+        <i class="dot" style="background:${r.c}"></i>
+        <div><div class="n">${r.n}</div><div class="m">${r.m}</div></div>
+        <span class="tm">${r.t}</span></div>`).join('')}
+    </div>
+    <div class="detailpane">
+      <div class="dp-head">
+        <h2>${p.n}<span class="st" style="color:${p.c};font-size:11.5px"><i class="dot" style="background:${p.c}"></i>${p.m.split(' · ')[0]}</span></h2>
+        <div class="note" style="margin-top:4px">${isProjects ? '项目 · Jws' : '事项'} · 最近更新 ${p.t}</div>
+      </div>
+      <div class="dp-body">
+        <div class="card"><h3>结论</h3><div style="font-size:13px;line-height:1.65;color:var(--ink-2)">
+          ${isProjects ? '本轮只出设计与演示页，不改任何业务代码；验收以文件是否落盘、演示页能否打开为准。' : '按已提取的责任人与时间生成草稿，发出前需要你确认。'}</div></div>
+        <div class="card"><h3>关键字段</h3>
+          <dl class="kv">
+            <dt>状态</dt><dd>${p.m}</dd>
+            <dt>${isProjects ? '当前阶段' : '截止时间'}</dt><dd>${isProjects ? '开发中（DeepSeek）' : '明天 10:00'}</dd>
+            <dt>${isProjects ? '验收人' : '关联资料'}</dt><dd>${isProjects ? 'Codex + Antigravity（两道都通过才放行）' : '收集箱 3 条 · 资料库 1 份'}</dd>
+            <dt>下一步</dt><dd>${isProjects ? '等验收报告，缺一份闸门不放行' : '确认草稿后发出，并登记提醒'}</dd>
+          </dl>
+        </div>
+        <div class="card"><h3>过程</h3>
+          <div class="state-row"><i class="dot" style="background:var(--green)"></i>已收集原始材料<span class="use">今早 08:40</span></div>
+          <div class="state-row"><i class="dot" style="background:var(--blue)"></i>正在生成草稿<span class="use">刚刚</span></div>
+        </div>
+      </div>
+      <div class="dp-foot">
+        <span class="note">${isProjects ? '验收通过后才会出现「提交并推送」' : '含糊表达进待确认区，不会自动生效'}</span>
+        <span class="grow"></span>
+        <button type="button" class="btn-ghost-sm">查看过程</button>
+        <button type="button" class="btn-primary">${isProjects ? '查看验收报告' : '确认草稿'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ── 骨架 C ── */
+function skeletonC(isMobile) {
+  if (isMobile) return `
+  <div class="panelc"><div class="inner">
+    <div class="pc-card">
+      <div class="pc-row"><div><div class="lbl">电脑可达</div><div class="hint">工作台服务 127.0.0.1:随机端口</div></div>
+        <div class="right"><span class="pill g">正常</span><span class="sw"></span></div></div>
+      <div class="pc-row"><div><div class="lbl">通道连接</div><div class="hint">安卓常驻连接 · 未接厂商推送</div></div>
+        <div class="right"><span class="pill g">已连接</span></div></div>
+      <div class="pc-row"><div><div class="lbl">最近投递</div><div class="hint">BTC 波动预警 · 09:12</div></div>
+        <div class="right"><span class="pill g">系统已发布</span><span class="pill a">未打开</span></div></div>
+      <div class="pc-row"><div><div class="lbl">公网入口</div><div class="hint">HTTPS 只做转发，不承担执行与存储</div></div>
+        <div class="right"><span class="pill a">待部署验收</span></div></div>
+    </div>
+    <div class="pc-card">
+      <div class="pc-row"><div><div class="lbl">三种状态必须分开看</div>
+        <div class="hint">待发送 → 通道接受 → 手机系统已发布 → 已打开。合并成一个对勾会掩盖真实失败。</div></div></div>
+    </div>
+  </div></div>`;
+  return `
+  <div class="panelc"><div class="inner">
+    <div class="pc-card">
+      <div class="pc-row"><div><div class="lbl">今日 Token</div><div class="hint">DeepSeek 128 万 · Codex 24 万</div></div>
+        <div class="right"><span class="pill g">预算内</span></div></div>
+      <div class="pc-row"><div><div class="lbl">限流</div><div class="hint">429 退避 3 次，最近一次 09:04</div></div>
+        <div class="right"><span class="pill a">注意</span></div></div>
+      <div class="pc-row"><div><div class="lbl">策略版本</div><div class="hint">v7 生效中 · 回归集对比未启用</div></div>
+        <div class="right"><span class="pill a">部分实现</span></div></div>
+    </div>
+    <div class="pc-card">
+      <div class="pc-row"><div><div class="lbl">页首一句话划清边界</div>
+        <div class="hint">本页只管系统表现（流量、预算、策略）；记住什么由知识大脑负责。</div></div></div>
+    </div>
+  </div></div>`;
+}
+
+/* ── 令牌页 ── */
+function tokensPage() {
+  const tokens = [
+    ['页面底','--bg'],['面板','--panel'],['次级面板','--panel-soft'],['分隔线','--line'],['更淡线','--line-soft'],
+    ['正文','--ink'],['次正文','--ink-2'],['弱化','--muted'],['主强调','--blue'],['选中底','--blue-soft'],
+    ['成功','--green'],['失败','--red'],['待人工','--amber'],['新增底','--add'],['删除底','--del']
+  ];
+  const states = [
+    ['待开始','var(--muted)','列表行、会话脊'],
+    ['进行中 · 开发','var(--blue)','会话脊（点呼吸，仅此状态）'],
+    ['待你确认','var(--amber)','会话脊、事项、投递'],
+    ['通过','var(--green)','阶段分隔条落章'],
+    ['需返工 / 失败','var(--red)','必须带一句人话原因'],
+    ['部分完成（N/M）','var(--amber)','批量操作、多验收人']
+  ];
+  return `
+  <div class="scroll"><div class="tokens">
+    <div class="card"><h3>色彩令牌（浅色 / 深色两套，不新增色相）</h3>
+      <div class="tok-grid">
+        ${tokens.map(([n, v]) => `<div class="tok"><div class="sw2" style="background:var(${v})"></div>
+          <div class="in"><b>${n}</b><span>${v}</span></div></div>`).join('')}
+      </div>
+      <p class="note" style="margin-top:9px">彩色只出现在状态与主操作；其余一律灰阶。</p>
+    </div>
+
+    <div class="card"><h3>状态语言：圆点 + 词，不用彩色填充胶囊</h3>
+      <div class="states">
+        ${states.map(([w, c, use]) => `<div class="state-row"><i class="dot" style="background:${c};width:8px;height:8px;border-radius:50%"></i>
+          <b style="color:${c};font-size:12.5px">${w}</b><span class="use">${use}</span></div>`).join('')}
+      </div>
+    </div>
+
+    <div class="card"><h3>三套骨架，不允许出现第四种</h3>
+      <div class="state-row"><span class="skeleton-tag">A</span><b>会话三栏</b><span class="use">会话脊 48px + 消息流 + 检查器双模式（看过程 / 看产出）</span></div>
+      <div class="state-row" style="margin-top:6px"><span class="skeleton-tag">B</span><b>列表 + 详情</b><span class="use">左列表 320–400px，详情底部固定操作区，只有一个主按钮</span></div>
+      <div class="state-row" style="margin-top:6px"><span class="skeleton-tag">C</span><b>系统面板</b><span class="use">单列 max 880px，分区卡片，开关旁写清失败后果</span></div>
+    </div>
+
+    <div class="card"><h3>排版尺度</h3>
+      <dl class="kv">
+        <dt>页面标题</dt><dd>17 / 1.35 / 600</dd>
+        <dt>会话·卡片标题</dt><dd>15 / 1.4 / 600</dd>
+        <dt>正文</dt><dd>14 / 1.65 / 400，长文限宽 560px（约 40 字/行）</dd>
+        <dt>次正文</dt><dd>12.5 / 1.6 / 400</dd>
+        <dt>微标签</dt><dd>11 / 1.4 / 500</dd>
+        <dt>数字与代码</dt><dd>mono + tabular-nums</dd>
+      </dl>
+    </div>
+
+    <div class="card"><h3>四态必须交齐</h3>
+      <div class="state-row"><span class="skeleton-tag">加载</span><b>骨架条</b><span class="use">不用转圈盖整页</span></div>
+      <div class="state-row" style="margin-top:6px"><span class="skeleton-tag">空</span><b>一句话 + 一个动作</b><span class="use">禁止画流程图解释页面用途</span></div>
+      <div class="state-row" style="margin-top:6px"><span class="skeleton-tag">错误</span><b>原因 + 重试 + 日志入口</b><span class="use">不只给状态码</span></div>
+      <div class="state-row" style="margin-top:6px"><span class="skeleton-tag">部分成功</span><b>成功 N / 失败 M</b><span class="use">失败可单条重试</span></div>
+    </div>
+  </div></div>`;
+}
+
+function bindStage() {
+  for (const b of document.querySelectorAll('[data-mode]')) {
+    b.addEventListener('click', () => { state.mode = b.dataset.mode; go(state.view); });
+  }
+  for (const r of document.querySelectorAll('[data-pick]')) {
+    r.addEventListener('click', () => { state.picked = Number(r.dataset.pick); go(state.view); });
+  }
+}
+
+document.getElementById('statseg').addEventListener('click', event => {
+  const btn = event.target.closest('button[data-state]');
+  if (!btn) return;
+  state.state = btn.dataset.state;
+  for (const b of document.querySelectorAll('#statseg button')) {
+    b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
+  }
+  go(state.view);
+});
+
+document.getElementById('theme').addEventListener('click', event => {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  document.documentElement.setAttribute('data-theme', dark ? 'light' : 'dark');
+  event.currentTarget.textContent = dark ? '深色' : '浅色';
+});
+
+go('workspace');
+</script>
+</body>
+</html>

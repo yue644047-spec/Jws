@@ -109,7 +109,20 @@ function launchStudioHost() {
     const node = process.env.WORKBENCH_NODE || 'node';
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const args = [join(ROOT, 'workbench/start.mjs'), '--port', '0', ...(DEV_MODE ? ['--dev'] : [])];
+    // 开发模式下让宿主进程自己监听源码变更。桌面壳是直接 spawn start.mjs 的，
+    // 不经过 pnpm run dev，少了这个开关时后端 .ts 改动一行都不会重载，
+    // 而前端 .tsx 走 Vite HMR 会立刻生效，于是界面看起来「已经是最新代码」。
+    // 但 --watch 有个硬代价：agent 正在跑一轮任务时保存后端 .ts，宿主会被就地重启，
+    // 这一轮执行直接断开，线程停在 running + interruptKind=cancelled 的矛盾状态，
+    // 界面上表现为一直转圈。所以改为显式开启：需要后端热重载时设 WORKBENCH_WATCH=1。
+    const watchHost = DEV_MODE && process.env.WORKBENCH_WATCH === '1';
+    const args = [
+      ...(watchHost ? ['--watch'] : []),
+      join(ROOT, 'workbench/start.mjs'),
+      '--port',
+      '0',
+      ...(DEV_MODE ? ['--dev'] : []),
+    ];
     workbenchHost = spawn(node, args, {
       cwd: ROOT,
       env,
@@ -117,7 +130,6 @@ function launchStudioHost() {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let ready = false;
-    let output = '';
     let stderr = '';
     const settle = (error, url) => {
       if (ready) return;
@@ -130,17 +142,31 @@ function launchStudioHost() {
       settle(new Error('等待工作台服务就绪超时'));
     }, 45_000);
     workbenchHost.stdout.on('data', chunk => {
-      output += chunk;
-      const matched = /__JWS_WORKBENCH_URL__ (\S+)/.exec(output);
-      if (!matched) return;
-      try {
-        const url = new URL(matched[1]);
-        if (url.hostname !== '127.0.0.1' || url.protocol !== 'http:') {
-          throw new Error('工作台返回了无效本机地址');
+      // 宿主 stdout 也进桌面日志：--watch 重启时 Node 只在 stdout 打印 Restarting，
+      // 以前这里静默丢弃，排查「改了代码到底有没有重载」时看不到任何痕迹。
+      for (const line of String(chunk).split(/\r?\n/u)) {
+        const text = line.trim();
+        if (!text) continue;
+        log('[host] ' + text);
+        const matched = /__JWS_WORKBENCH_URL__ (\S+)/u.exec(text);
+        if (!matched) continue;
+        let parsed;
+        try {
+          parsed = new URL(matched[1]);
+          if (parsed.hostname !== '127.0.0.1' || parsed.protocol !== 'http:') {
+            throw new Error('工作台返回了无效本机地址');
+          }
+        } catch (error) {
+          settle(error);
+          continue;
         }
-        settle(null, matched[1]);
-      } catch (error) {
-        settle(error);
+        if (ready) {
+          // --watch 重启会重新挑端口、重新签发 token，旧地址立刻失效。
+          // 以前这里只认第一次出现的地址，窗口会静默停在已死的 origin 上。
+          void adoptHostPage(parsed.href);
+          continue;
+        }
+        settle(null, parsed.href);
       }
     });
     workbenchHost.stderr.on('data', chunk => {
@@ -156,6 +182,24 @@ function launchStudioHost() {
       settle(new Error('工作台宿主未能启动：' + (stderr.trim().split('\n').pop() || ('退出码 ' + code))));
     });
   });
+}
+
+// --watch 重启宿主后，端口和 launch token 都是新的，必须把窗口切到新地址，
+// 否则界面表面还在、接口全部 401/连接被拒，看起来像「代码没生效」。
+async function adoptHostPage(href) {
+  if (mainPageUrl === href) return;
+  mainPageUrl = href;
+  mainOrigin = new URL(href).origin;
+  log('宿主已重启，切换窗口地址：' + mainOrigin);
+  if (!window || window.isDestroyed()) return;
+  try {
+    await window.loadURL(href);
+    if (liveAudienceWindow && !liveAudienceWindow.isDestroyed()) {
+      await liveAudienceWindow.loadURL(new URL('/?liveAudience=1', mainOrigin).href);
+    }
+  } catch (error) {
+    log('切换窗口地址失败：' + error.message);
+  }
 }
 
 function harden(contents) {
@@ -339,10 +383,12 @@ async function start() {
 
   const url = await launchStudioHost();
   const title = DEV_MODE ? 'Jws Studio（实时热更新）' : 'Jws Studio';
-  mainPageUrl = url;
   mainPageTitle = title;
-  log('工作台已就绪：' + new URL(url).origin);
-  await loadMainPage(url, title);
+  // 宿主可能在就绪信号之后又被 --watch 重启过一次，此时 adoptHostPage 已写入新地址。
+  const target = mainPageUrl ?? url;
+  mainPageUrl = target;
+  log('工作台已就绪：' + new URL(target).origin);
+  await loadMainPage(target, title);
   try {
     globalShortcut.register('Alt+Space', () => {
       show();

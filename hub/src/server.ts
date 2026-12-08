@@ -21,6 +21,8 @@ import { OkxMonitor } from './external/okx.ts';
 import { CryptoError, CryptoService } from './crypto/service.ts';
 import type { CryptoOptions } from './crypto/service.ts';
 import { MobileError, MobileService } from './mobile/service.ts';
+import { AudioError, AudioIngestService, detectTianxuanWake } from './audio/service.ts';
+import type { AudioTranscriber } from './audio/types.ts';
 import { KnowledgeBrainService, runBrainBackfill } from './brain/index.ts';
 import type { BrainEntryKind, BrainScopeType } from './brain/index.ts';
 import { handleUnifiedCommand } from './command/router.ts';
@@ -40,10 +42,9 @@ function authorized(req: IncomingMessage, token: string): boolean {
   const candidate = req.headers.authorization?.replace(/^Bearer /, '') ?? req.headers['x-jws-token'];
   return typeof candidate === 'string' && secretEqual(candidate, token);
 }
-async function body(req: IncomingMessage, maxBytes=MAX_BODY): Promise<unknown> {
-  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw new InputError('请使用 application/json');
+async function rawBody(req: IncomingMessage, maxBytes = MAX_BODY): Promise<Buffer> {
   if (Number(req.headers['content-length']) > maxBytes) throw Object.assign(new Error('请求过大'), { status: 413 });
-  const bytes = await new Promise<Buffer>((resolve, reject) => {
+  return new Promise<Buffer>((resolve, reject) => {
     let chunks: Buffer[] = [];
     let length = 0;
     let rejected = false;
@@ -53,15 +54,29 @@ async function body(req: IncomingMessage, maxBytes=MAX_BODY): Promise<unknown> {
       if (length > maxBytes) {
         rejected = true;
         chunks = [];
-        reject(Object.assign(new Error('请求超过 20 MiB'), { status: 413 }));
+        reject(Object.assign(new Error('请求超过上限'), { status: 413 }));
       } else chunks.push(chunk);
     });
     req.on('end', () => { if (!rejected) resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
     req.on('aborted', () => reject(new InputError('请求被中断')));
   });
+}
+async function body(req: IncomingMessage, maxBytes=MAX_BODY): Promise<unknown> {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) throw new InputError('请使用 application/json');
+  const bytes = await rawBody(req, maxBytes);
   try { return JSON.parse(bytes.toString('utf8')); }
   catch { throw new InputError('JSON 格式错误'); }
+}
+async function optionalJsonBody(req: IncomingMessage, maxBytes = MAX_BODY): Promise<unknown> {
+  const ct = (req.headers['content-type'] ?? '').trim();
+  if (!ct) {
+    const bytes = await rawBody(req, maxBytes);
+    if (bytes.length === 0) return {};
+    try { return JSON.parse(bytes.toString('utf8')); }
+    catch { throw new InputError('请使用 application/json'); }
+  }
+  return body(req, maxBytes);
 }
 function publicItem(item: Item) { const { receipts: _, ...result } = item; return result; }
 function integer(value: string | null, fallback: number, max: number): number {
@@ -71,7 +86,7 @@ function integer(value: string | null, fallback: number, max: number): number {
   if (!Number.isSafeInteger(parsed)) throw new InputError('分页参数过大');
   return Math.min(parsed, max);
 }
-export type HubOptions = { writeClipboard?: ClipboardWriter; notify?: Notifier; clock?: () => number; startScheduler?: boolean; fetchJson?: (url: string, signal?: AbortSignal) => Promise<unknown>; crypto?: CryptoOptions; androidApkPath?: string };
+export type HubOptions = { writeClipboard?: ClipboardWriter; notify?: Notifier; clock?: () => number; startScheduler?: boolean; fetchJson?: (url: string, signal?: AbortSignal) => Promise<unknown>; crypto?: CryptoOptions; androidApkPath?: string; transcriber?: AudioTranscriber };
 export function createHub(cfg: Config, options: HubOptions = {}) {
   const requests = new Operations();
   const incoming = new Map<IncomingMessage, ServerResponse>();
@@ -130,6 +145,42 @@ export function createHub(cfg: Config, options: HubOptions = {}) {
   }
   /** Validate and archive a source, then enqueue the same processing used by phone ingress. */
   const receive = (input: unknown): Ack => receiveRecord(validateItem(input)).ack;
+  const audio = new AudioIngestService(cfg.dataDir, {
+    clock: options.clock,
+    transcriber: options.transcriber,
+    onTranscriptReady: async session => {
+      if (!session.transcript) return;
+      const ack = receive({
+        kind: 'voice',
+        source: session.source,
+        device: session.device,
+        clientId: 'audio-session:' + session.id,
+        title: session.title,
+        text: session.transcript,
+        createdAt: session.createdAt,
+      });
+      const cmd = session.mode === 'voice-command'
+        ? session.transcript.trim()
+        : detectTianxuanWake(session.transcript);
+      if (cmd) {
+        const commandRes = await handleUnifiedCommand(
+          {
+            clientId: 'audio-cmd:' + session.id,
+            device: session.source === 'harmonyos' ? 'harmonyos' : 'desktop',
+            modality: 'voice',
+            text: cmd,
+          },
+          { brain, assistant, work, clock: options.clock },
+        );
+        return {
+          itemId: ack.id,
+          wakeCommandTriggered: true,
+          wakeCommandSummary: commandRes.summary,
+        };
+      }
+      return { itemId: ack.id, wakeCommandTriggered: false };
+    },
+  });
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (stopped) { json(res, 503, { error: '个人总控正在停止' }); return; }
     try {
@@ -381,6 +432,73 @@ export function createHub(cfg: Config, options: HubOptions = {}) {
           json(res, 202, { id: item.id, status: 'new' }); return;
         }
       }
+      if (path.pathname === '/api/audio/sessions' && req.method === 'GET') {
+        json(res, 200, { sessions: audio.list(integer(path.searchParams.get('limit'), 50, 200)) }); return;
+      }
+      if (path.pathname === '/api/audio/sessions' && req.method === 'POST') {
+        const out = audio.startSession(await body(req));
+        json(res, out.created ? 201 : 200, out); return;
+      }
+      const audioRoute = path.pathname.match(/^\/api\/audio\/sessions\/([a-f0-9]{24})(?:\/(chunks|finish|transcript|file))?$/);
+      if (audioRoute) {
+        const sessionId = audioRoute[1]!;
+        const sub = audioRoute[2];
+        if (!sub && req.method === 'GET') {
+          const session = audio.get(sessionId);
+          if (!session) { json(res, 404, { error: '录音会话不存在' }); return; }
+          json(res, 200, session); return;
+        }
+        if (sub === 'chunks' && req.method === 'POST') {
+          const ct = (req.headers['content-type'] ?? '').toLowerCase();
+          if (ct.startsWith('application/octet-stream')) {
+            const bytes = await rawBody(req, 4 * 1024 * 1024);
+            const seqRaw = req.headers['x-jws-seq'];
+            const seqStr = Array.isArray(seqRaw) ? seqRaw[0] : seqRaw;
+            if (!seqStr || !/^\d+$/.test(seqStr)) throw new AudioError(400, '缺少有效的 x-jws-seq 请求头');
+            const shaRaw = req.headers['x-jws-sha256'];
+            const durRaw = req.headers['x-jws-duration-ms'];
+            const result = audio.appendChunk(sessionId, {
+              seq: Number(seqStr),
+              bytes,
+              sha256: typeof shaRaw === 'string' ? shaRaw : undefined,
+              durationMs: typeof durRaw === 'string' && /^\d+$/.test(durRaw) ? Number(durRaw) : undefined,
+            });
+            json(res, result.duplicate ? 200 : 201, result); return;
+          }
+          const input = await body(req);
+          if (!input || typeof input !== 'object' || Array.isArray(input)) throw new AudioError(400, '分片请求必须是 JSON 对象');
+          const row = input as Record<string, unknown>;
+          const b64 = typeof row.dataBase64 === 'string' ? row.dataBase64 : '';
+          if (!b64) throw new AudioError(400, '缺少 dataBase64 音频数据');
+          const result = audio.appendChunk(sessionId, {
+            seq: typeof row.seq === 'number' ? row.seq : Number(row.seq),
+            bytes: Buffer.from(b64, 'base64'),
+            sha256: typeof row.sha256 === 'string' ? row.sha256 : undefined,
+            durationMs: typeof row.durationMs === 'number' ? row.durationMs : undefined,
+            partialTranscript: typeof row.partialTranscript === 'string' ? row.partialTranscript : undefined,
+          });
+          json(res, result.duplicate ? 200 : 201, result); return;
+        }
+        if (sub === 'finish' && req.method === 'POST') {
+          const session = await audio.finishSession(sessionId, await optionalJsonBody(req));
+          json(res, 200, session); return;
+        }
+        if (sub === 'transcript' && req.method === 'POST') {
+          const session = await audio.submitTranscript(sessionId, await body(req));
+          json(res, 200, session); return;
+        }
+        if (sub === 'file' && req.method === 'GET') {
+          const file = audio.getFile(sessionId);
+          if (!file) { json(res, 404, { error: '合成音频文件尚未生成' }); return; }
+          res.writeHead(200, {
+            'content-type': file.contentType,
+            'content-length': file.bytes.length,
+            'content-disposition': `inline; filename="${file.fileName}"`,
+            'x-content-type-options': 'nosniff',
+          });
+          res.end(file.bytes); return;
+        }
+      }
       if (path.pathname.startsWith('/api/raw/') && req.method === 'GET') {
         const name = path.pathname.slice('/api/raw/'.length);
         const bytes = store.raw(name);
@@ -391,7 +509,8 @@ export function createHub(cfg: Config, options: HubOptions = {}) {
       json(res, 404, { error: '接口不存在' });
     } catch (error) {
       if (res.headersSent || res.destroyed) return;
-      if (error instanceof AssistantError || error instanceof WorkError || error instanceof CryptoError || error instanceof MobileError) json(res, error.status, { error: error.message });
+      if (error instanceof AudioError) json(res, error.status, error.missingSeqs ? { error: error.message, missingSeqs: error.missingSeqs } : { error: error.message });
+      else if (error instanceof AssistantError || error instanceof WorkError || error instanceof CryptoError || error instanceof MobileError) json(res, error.status, { error: error.message });
       else if (error instanceof InputError) json(res, 400, { error: error.message });
       else if (error instanceof ConflictError) json(res, 409, { error: error.message });
       else if (error instanceof Error && 'status' in error && error.status === 413) json(res, 413, { error: '请求超过 20 MiB' });
@@ -436,5 +555,5 @@ export function createHub(cfg: Config, options: HubOptions = {}) {
   assistant.exportBrief();
   if (options.startScheduler !== false) server.once('listening', start);
   processor.recover();
-  return { handle, receive, start, stop: dispose, dispose, server, store, assistant, reminders, work, external, cryptoAgent, brain, mobile, mobileAdminToken };
+  return { handle, receive, start, stop: dispose, dispose, server, store, assistant, reminders, work, external, cryptoAgent, brain, mobile, audio, mobileAdminToken };
 }

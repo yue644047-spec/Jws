@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { studioApi } from '../api';
 import type {
   ArtifactMeta,
@@ -14,10 +14,62 @@ import type {
   WorkspaceFileLiveEvent,
 } from '../types';
 import { MarkdownView } from './MarkdownView';
+import { LiveCodeStage } from './LiveCodeStage';
 import { WorkbenchIcon } from './AppNavigation';
 import { stagePresentationStatus } from '../threadPresentation';
+import '../styles/inspector-modes.css';
 
 export type InspectorTab = 'live' | 'browser' | 'docs' | 'code' | 'demo' | 'hmr';
+
+/** 检查器双模式：看过程（AI 怎么干的）/ 看产出（它交出了什么）。 */
+export type InspectorMode = 'process' | 'output';
+
+const TABS_BY_MODE: Record<InspectorMode, { id: InspectorTab; label: string }[]> = {
+  process: [
+    { id: 'live', label: '实况' },
+    { id: 'code', label: '代码' },
+    { id: 'hmr', label: '热更新' },
+  ],
+  output: [
+    { id: 'browser', label: '浏览器' },
+    { id: 'docs', label: '文档' },
+    { id: 'demo', label: '产品演示' },
+  ],
+};
+
+function modeOfTab(tab: InspectorTab): InspectorMode {
+  return TABS_BY_MODE.process.some(item => item.id === tab) ? 'process' : 'output';
+}
+
+/** 右侧成果栏宽度：未拖过时沿用 CSS 的 34%/48%，拖过之后按 px 记忆在本机。 */
+const INSPECTOR_WIDTH_KEY = 'jws-inspector-width';
+const INSPECTOR_MIN_WIDTH = 320;
+const INSPECTOR_MAX_WIDTH = 760;
+/** ≤1100px 时检查器改为浮层（见 workspace.css），此时不允许拖宽。 */
+const INSPECTOR_DRAG_MIN_VIEWPORT = 1101;
+
+/** 除成果栏之外必须留给「导航条 + 会话栏 + 会话主区」的宽度，主区再被压扁会话脊就会溢出叠字。 */
+const INSPECTOR_RESERVED_WIDTH = 800;
+
+function inspectorUpperBound(): number {
+  const viewportLimit = Math.max(INSPECTOR_MIN_WIDTH, window.innerWidth - INSPECTOR_RESERVED_WIDTH);
+  return Math.min(INSPECTOR_MAX_WIDTH, viewportLimit);
+}
+
+function clampInspectorWidth(value: number): number {
+  return Math.min(Math.max(Math.round(value), INSPECTOR_MIN_WIDTH), inspectorUpperBound());
+}
+
+function readStoredInspectorWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(INSPECTOR_WIDTH_KEY);
+    if (raw === null) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? clampInspectorWidth(parsed) : null;
+  } catch {
+    return null;
+  }
+}
 
 interface Props {
   onClose: () => void;
@@ -121,6 +173,93 @@ export function DiffInspector({
   const [docRawMode, setDocRawMode] = useState(false);
   const [artifactContent, setArtifactContent] = useState('');
   const [artifactLoading, setArtifactLoading] = useState(false);
+
+  // 双模式：模式跟随当前 tab 推导，点模式时回到该模式上次停留的 tab
+  const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => modeOfTab(activeTab));
+  const lastTabByMode = useRef<Record<InspectorMode, InspectorTab>>({
+    process: modeOfTab(activeTab) === 'process' ? activeTab : 'live',
+    output: modeOfTab(activeTab) === 'output' ? activeTab : 'browser',
+  });
+
+  // 右侧成果栏宽度：null = 用 CSS 默认宽度（普通 34% / 加宽 48%）
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(readStoredInspectorWidth);
+  const [inspectorResizing, setInspectorResizing] = useState(false);
+  const [canDragInspector, setCanDragInspector] = useState(() => window.innerWidth >= INSPECTOR_DRAG_MIN_VIEWPORT);
+  const inspectorRef = useRef<HTMLElement | null>(null);
+  const inspectorDragOrigin = useRef<{ x: number; width: number } | null>(null);
+
+  useEffect(() => {
+    const onViewportResize = () => {
+      setCanDragInspector(window.innerWidth >= INSPECTOR_DRAG_MIN_VIEWPORT);
+      setInspectorWidth(current => (current === null ? null : clampInspectorWidth(current)));
+    };
+    window.addEventListener('resize', onViewportResize);
+    return () => window.removeEventListener('resize', onViewportResize);
+  }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('inspector-resizing', inspectorResizing);
+    return () => { document.body.classList.remove('inspector-resizing'); };
+  }, [inspectorResizing]);
+
+  const persistInspectorWidth = (next: number | null) => {
+    setInspectorWidth(next);
+    try {
+      if (next === null) localStorage.removeItem(INSPECTOR_WIDTH_KEY);
+      else localStorage.setItem(INSPECTOR_WIDTH_KEY, String(next));
+    } catch { /* 隐私模式下忽略 */ }
+  };
+
+  const beginInspectorResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const measured = inspectorRef.current?.getBoundingClientRect().width;
+    inspectorDragOrigin.current = {
+      x: event.clientX,
+      width: inspectorWidth ?? (measured !== undefined ? Math.round(measured) : 420),
+    };
+    setInspectorResizing(true);
+  };
+
+  // 把手在左边缘：鼠标左移 = 变宽
+  const moveInspectorResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const origin = inspectorDragOrigin.current;
+    if (!origin) return;
+    setInspectorWidth(clampInspectorWidth(origin.width + (origin.x - event.clientX)));
+  };
+
+  const endInspectorResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!inspectorDragOrigin.current) return;
+    inspectorDragOrigin.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setInspectorResizing(false);
+    setInspectorWidth(current => {
+      if (current === null) return null;
+      const clamped = clampInspectorWidth(current);
+      try { localStorage.setItem(INSPECTOR_WIDTH_KEY, String(clamped)); } catch { /* 忽略 */ }
+      return clamped;
+    });
+  };
+
+  const stepInspectorWidth = (delta: number) => {
+    const current = inspectorWidth ?? Math.round(inspectorRef.current?.getBoundingClientRect().width ?? 420);
+    persistInspectorWidth(clampInspectorWidth(current + delta));
+  };
+
+  useEffect(() => {
+    const mode = modeOfTab(activeTab);
+    lastTabByMode.current[mode] = activeTab;
+    setInspectorMode(mode);
+  }, [activeTab]);
+
+  const switchMode = (next: InspectorMode) => {
+    if (next === inspectorMode) return;
+    setInspectorMode(next);
+    onTabChange(lastTabByMode.current[next]);
+  };
 
   // Catalog (Docs + Demos)
   const [catalog, setCatalog] = useState<WorkspaceCatalog>({ cwd, docs: [], demos: [] });
@@ -331,78 +470,111 @@ export function DiffInspector({
   const projectFeed = liveFeed.filter(e => e.cwd.toLowerCase() === cwd.toLowerCase());
 
   return (
-    <aside className={`inspector-column${wideDisplay ? ' wide' : ''}`} aria-label="成果与文件" id="workspace-inspector">
-      <div className="inspector-heading"><strong>成果与文件</strong><span>{project?.name ?? '当前工作区'}</span><button type="button" className="tb-icon-btn" aria-label="关闭成果面板" title="关闭成果面板" onClick={onClose}><WorkbenchIcon name="close" size={17} /></button></div>
-      <div className="insp-tabs">
+    <aside
+      ref={inspectorRef}
+      className={`inspector-column${wideDisplay ? ' wide' : ''}${inspectorResizing ? ' resizing' : ''}`}
+      aria-label="成果与文件"
+      id="workspace-inspector"
+      style={inspectorWidth !== null && canDragInspector
+        ? ({ '--inspector-w': `${inspectorWidth}px`, '--inspector-max-w': `${inspectorWidth}px` } as CSSProperties)
+        : undefined}
+    >
+      {canDragInspector && (
+        <div
+          className={`inspector-resizer${inspectorResizing ? ' dragging' : ''}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整成果栏宽度"
+          aria-valuenow={inspectorWidth ?? undefined}
+          aria-valuemin={INSPECTOR_MIN_WIDTH}
+          aria-valuemax={inspectorUpperBound()}
+          tabIndex={0}
+          title="拖动调整宽度 · 双击恢复默认"
+          onPointerDown={beginInspectorResize}
+          onPointerMove={moveInspectorResize}
+          onPointerUp={endInspectorResize}
+          onPointerCancel={endInspectorResize}
+          onDoubleClick={() => persistInspectorWidth(null)}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              stepInspectorWidth(16);
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              stepInspectorWidth(-16);
+            } else if (event.key === 'Home') {
+              event.preventDefault();
+              persistInspectorWidth(null);
+            }
+          }}
+        >
+          {inspectorResizing && <span className="sidebar-width-badge">{inspectorWidth ?? 0}px</span>}
+        </div>
+      )}
+      <div className="inspector-heading">
+        <strong>成果与文件</strong>
+        <span>{project?.name ?? '当前工作区'}</span>
+        <div className="inspector-actions">
+          <button
+            type="button"
+            className={`insp-icon-btn${autoDirector ? ' active' : ''}`}
+            title={`自动导播：${autoDirector ? '开（产出变化时自动切换右侧视图）' : '关'}`}
+            aria-pressed={autoDirector}
+            onClick={onToggleAutoDirector}
+          >
+            <WorkbenchIcon name="broadcast" size={16} />
+          </button>
+          <button
+            type="button"
+            className="insp-icon-btn"
+            title={wideDisplay ? '恢复标准宽度' : '加宽显示面板'}
+            aria-pressed={wideDisplay}
+            onClick={onToggleWideDisplay}
+          >
+            <WorkbenchIcon name="panel" size={16} />
+          </button>
+          <button type="button" className="insp-icon-btn" aria-label="关闭成果面板" title="关闭成果面板" onClick={onClose}>
+            <WorkbenchIcon name="close" size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="insp-modes" role="tablist" aria-label="检查器模式">
         <button
           type="button"
-          className={`insp-tab${activeTab === 'live' ? ' active' : ''}`}
-          onClick={() => onTabChange('live')}
+          role="tab"
+          aria-selected={inspectorMode === 'process'}
+          className={`insp-mode${inspectorMode === 'process' ? ' active' : ''}`}
+          onClick={() => switchMode('process')}
+          title="看过程：它正在怎么干（实况 / 代码 / 热更新）"
         >
+          <span>看过程</span>
           {activeThread?.status === 'running' && <span className="dot busy" />}
-          <span>实况</span>
         </button>
         <button
           type="button"
-          className={`insp-tab${activeTab === 'browser' ? ' active' : ''}`}
-          onClick={() => onTabChange('browser')}
+          role="tab"
+          aria-selected={inspectorMode === 'output'}
+          className={`insp-mode${inspectorMode === 'output' ? ' active' : ''}`}
+          onClick={() => switchMode('output')}
+          title="看产出：它交出了什么（浏览器 / 文档 / 产品演示）"
         >
-          <span>浏览器</span>
+          <span>看产出</span>
         </button>
-        <button
-          type="button"
-          className={`insp-tab${activeTab === 'docs' ? ' active' : ''}`}
-          onClick={() => onTabChange('docs')}
-        >
-          <span>文档</span>
-          {(catalog.docs.length + artifacts.length) > 0 && (
-            <span className="badge-soft">{catalog.docs.length + artifacts.length}</span>
-          )}
-        </button>
-        <button
-          type="button"
-          className={`insp-tab${activeTab === 'code' ? ' active' : ''}`}
-          onClick={() => onTabChange('code')}
-        >
-          <span>代码</span>
-          {files.length > 0 && <span className="badge-soft">{files.length}</span>}
-        </button>
-        <button
-          type="button"
-          className={`insp-tab${activeTab === 'demo' ? ' active' : ''}`}
-          onClick={() => onTabChange('demo')}
-        >
-          <span>产品演示</span>
-          {catalog.demos.length > 0 && <span className="badge-soft">{catalog.demos.length}</span>}
-        </button>
-        <button
-          type="button"
-          className={`insp-tab${activeTab === 'hmr' ? ' active' : ''}`}
-          onClick={() => onTabChange('hmr')}
-        >
-          <span>热更新</span>
-          <span className="badge-soft">{hmrEvents.length}</span>
-        </button>
-
-        <div style={{ flex: 1 }} />
-        <button
-          type="button"
-          className={`file-pill${autoDirector ? ' active' : ''}`}
-          style={{ height: 24, marginBottom: 4, fontSize: 11 }}
-          onClick={onToggleAutoDirector}
-          title="自动导播：AI 写文档、改代码或产出 HTML 原型时右侧自动切换展示与刷新"
-        >
-          {autoDirector ? '导播:开' : '导播:关'}
-        </button>
-        <button
-          type="button"
-          className="icon-xs"
-          style={{ width: 'auto', padding: '0 6px', height: 24, marginBottom: 4 }}
-          onClick={onToggleWideDisplay}
-          title={wideDisplay ? '恢复标准宽度' : '加宽显示面板'}
-        >
-          {wideDisplay ? '收窄' : '加宽'}
-        </button>
+      </div>
+      <div className="insp-tabs insp-tabs-sub" role="tablist" aria-label="成果视图">
+        {TABS_BY_MODE[inspectorMode].map(item => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === item.id}
+            className={`insp-tab${activeTab === item.id ? ' active' : ''}`}
+            onClick={() => onTabChange(item.id)}
+          >
+            {item.id === 'live' && activeThread?.status === 'running' && <span className="dot busy" />}
+            <span>{item.label}</span>
+          </button>
+        ))}
       </div>
 
       {/* ── 0. 从无到有演播实况（支持空白画布 & 工作台实时镜像） ──── */}
@@ -518,6 +690,15 @@ export function DiffInspector({
           ) : (
             <div className="insp-scroll">
               <div className="live-stage-container">
+                {/* 直播时观众第一眼要看到的就是「代码改了哪几行」，所以舞台放在最上方。 */}
+                <LiveCodeStage
+                  cwd={cwd}
+                  threadId={threadId}
+                  liveFileEvent={liveFileEvent}
+                  liveFeed={liveFeed}
+                  onOpenFullDiff={path => { loadDiffFile(path); onTabChange('code'); }}
+                  fallbackPath={summaryDiffFile?.path ?? null}
+                />
                 <div className="card-panel">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                     <div>
@@ -639,67 +820,62 @@ export function DiffInspector({
       {activeTab === 'browser' && (
         <>
           <div className="insp-browser-bar">
-            <input
-              className="input-box mono"
-              style={{ flex: 1, height: 28, padding: '2px 8px', fontSize: 12 }}
-              placeholder="输入预览地址，例如 http://127.0.0.1:5173 或 https://..."
-              value={browserInput}
-              onChange={e => setBrowserInput(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') handleBrowserGo(); }}
-            />
-            <button type="button" className="btn-primary" style={{ height: 28 }} onClick={() => handleBrowserGo()}>
-              打开
+            <div className="insp-address">
+              <WorkbenchIcon name="globe" size={14} />
+              <input
+                className="insp-address-input mono"
+                placeholder="输入地址，如 127.0.0.1:5173"
+                value={browserInput}
+                onChange={e => setBrowserInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') handleBrowserGo(); }}
+                aria-label="预览地址"
+                spellCheck={false}
+              />
+              <button
+                type="button"
+                className="insp-go-btn"
+                title="打开地址"
+                aria-label="打开地址"
+                onClick={() => handleBrowserGo()}
+              >
+                <WorkbenchIcon name="arrow-right" size={14} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="insp-icon-btn"
+              title="刷新页面"
+              aria-label="刷新页面"
+              disabled={!browserSrc}
+              onClick={() => setBrowserReloadKey(k => k + 1)}
+            >
+              <WorkbenchIcon name="refresh" size={15} />
             </button>
             {browserSrc && (
               <>
                 <button
                   type="button"
-                  className="btn-outline"
-                  onClick={() => setBrowserReloadKey(k => k + 1)}
-                >
-                  刷新
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
+                  className="insp-icon-btn"
+                  title="设为当前项目的默认预览地址"
+                  aria-label="设为默认地址"
                   onClick={() => { void onSaveProjectPreview({ previewUrl: browserSrc }); }}
-                  title="保存为当前大任务的默认浏览器地址"
                 >
-                  设为默认
+                  <WorkbenchIcon name="pin" size={15} />
                 </button>
                 <button
                   type="button"
-                  className="btn-outline"
+                  className="insp-icon-btn"
+                  title="在浏览器新窗口打开"
+                  aria-label="在新窗口打开"
                   onClick={() => { window.open(browserSrc, '_blank', 'noopener,noreferrer'); }}
                 >
-                  外链
+                  <WorkbenchIcon name="external" size={15} />
                 </button>
               </>
             )}
           </div>
 
-          <div className="file-pill-row">
-            {[
-              ...(project?.previewUrl ? [{ label: '项目默认地址', url: project.previewUrl }] : []),
-              { label: 'Vite :5173', url: 'http://127.0.0.1:5173/' },
-              { label: 'Web :3000', url: 'http://127.0.0.1:3000/' },
-              { label: 'Preview :4173', url: 'http://127.0.0.1:4173/' },
-            ].map(preset => (
-              <button
-                key={preset.url}
-                type="button"
-                className={`file-pill${browserSrc === preset.url ? ' active' : ''}`}
-                onClick={() => handleBrowserGo(preset.url)}
-              >
-                {preset.label}
-              </button>
-            ))}
-            <span style={{ fontSize: 11, color: 'var(--muted)', alignSelf: 'center', marginLeft: 4 }}>
-              本地 Web 服务可内嵌预览；如遇外部站限制嵌入请点「外链」
-            </span>
-          </div>
-
-          <div className="insp-frame-wrap">
+          <div className="insp-frame-wrap insp-browser-frame">
             {browserSrc ? (
               <iframe
                 key={`${browserSrc}-${browserReloadKey}`}
@@ -708,8 +884,28 @@ export function DiffInspector({
                 className="insp-iframe"
               />
             ) : (
-              <div style={{ padding: 28, color: 'var(--muted)', fontSize: 13 }}>
-                在上方输入本地服务（如 `http://127.0.0.1:5173`）或网页地址后回车，即可在这里并排浏览、对照会话调试。
+              <div className="insp-empty">
+                <span className="insp-empty-icon"><WorkbenchIcon name="globe" size={22} /></span>
+                <strong>在这里预览网页</strong>
+                <p>输入本地服务或网页地址，按 Enter 直接内嵌浏览。</p>
+                <div className="insp-suggest-row">
+                  {[
+                    ...(project?.previewUrl ? [{ label: '项目默认地址', url: project.previewUrl }] : []),
+                    { label: 'Vite :5173', url: 'http://127.0.0.1:5173/' },
+                    { label: 'Web :3000', url: 'http://127.0.0.1:3000/' },
+                    { label: 'Preview :4173', url: 'http://127.0.0.1:4173/' },
+                  ].map(preset => (
+                    <button
+                      key={preset.url}
+                      type="button"
+                      className="insp-suggest"
+                      title={preset.url}
+                      onClick={() => handleBrowserGo(preset.url)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -719,32 +915,62 @@ export function DiffInspector({
       {/* ── 2. 文档展示 ──────────────────────────────────────── */}
       {activeTab === 'docs' && (
         <>
-          <div className="insp-subbar">
-            <div style={{ display: 'flex', gap: 6 }}>
+          <div className="insp-subbar insp-subbar-docs">
+            <div className="insp-segment" role="group" aria-label="文档来源">
               <button
                 type="button"
-                className={`file-pill${docsSubView === 'workspace' ? ' active' : ''}`}
+                aria-pressed={docsSubView === 'workspace'}
+                className={`insp-segment-btn${docsSubView === 'workspace' ? ' active' : ''}`}
                 onClick={() => setDocsSubView('workspace')}
               >
-                项目文档 ({catalog.docs.length})
+                项目文档{catalog.docs.length > 0 && <span>{catalog.docs.length}</span>}
               </button>
               <button
                 type="button"
-                className={`file-pill${docsSubView === 'artifacts' ? ' active' : ''}`}
+                aria-pressed={docsSubView === 'artifacts'}
+                className={`insp-segment-btn${docsSubView === 'artifacts' ? ' active' : ''}`}
                 onClick={() => setDocsSubView('artifacts')}
               >
-                阶段报告 ({artifacts.length})
+                阶段报告{artifacts.length > 0 && <span>{artifacts.length}</span>}
               </button>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <label
+              className="insp-doc-select"
+              title={docsSubView === 'workspace' ? (selectedDocPath ?? '选择文档') : (selectedArtifact ?? '选择阶段报告')}
+            >
+              <select
+                value={docsSubView === 'workspace' ? (selectedDocPath ?? '') : (selectedArtifact ?? '')}
+                onChange={e => {
+                  if (docsSubView === 'workspace') setSelectedDocPath(e.target.value);
+                  else onSelectArtifact(e.target.value);
+                }}
+                aria-label={docsSubView === 'workspace' ? '选择项目文档' : '选择阶段报告'}
+                disabled={docsSubView === 'workspace' ? catalog.docs.length === 0 : artifacts.length === 0}
+              >
+                <option value="" disabled>选择文档</option>
+                {docsSubView === 'workspace'
+                  ? catalog.docs.map(d => <option key={d.path} value={d.path}>{d.path.split('/').pop()}</option>)
+                  : artifacts.map(doc => <option key={doc.name} value={doc.name}>{doc.title}</option>)}
+              </select>
+              <WorkbenchIcon name="chevron-down" size={13} />
+            </label>
+            <div className="insp-actions">
               {docsSubView === 'workspace' && docFileContent && !docFileContent.isBinary && (
                 <>
-                  <button type="button" className="btn-outline" onClick={() => setDocRawMode(v => !v)}>
-                    {docRawMode ? '排版预览' : '源码原文'}
+                  <button
+                    type="button"
+                    className={`insp-icon-btn${docRawMode ? ' active' : ''}`}
+                    title={docRawMode ? '切换为排版预览' : '查看源码原文'}
+                    aria-pressed={docRawMode}
+                    onClick={() => setDocRawMode(v => !v)}
+                  >
+                    <WorkbenchIcon name="code" size={15} />
                   </button>
                   <button
                     type="button"
-                    className="btn-outline"
+                    className="insp-icon-btn"
+                    title="引用到会话"
+                    aria-label="引用到会话"
                     onClick={() => onCiteToThread({
                       id: `doc-${cwd}-${docFileContent.path}`,
                       title: `文档 ${docFileContent.path}`,
@@ -753,83 +979,44 @@ export function DiffInspector({
                       source: docFileContent.path,
                     })}
                   >
-                    引用到会话
+                    <WorkbenchIcon name="quote" size={15} />
                   </button>
                 </>
               )}
-              <button type="button" className="btn-outline" onClick={loadCatalog}>刷新扫描</button>
+              <button type="button" className="insp-icon-btn" title="重新扫描项目文档" aria-label="刷新扫描" onClick={loadCatalog}>
+                <WorkbenchIcon name="refresh" size={15} />
+              </button>
             </div>
           </div>
 
           {catalogError && <div className="crypto-banner error" style={{ margin: '8px 12px 0' }}>{catalogError}</div>}
 
           {docsSubView === 'workspace' ? (
-            <>
-              <div className="file-pill-row">
-                {catalog.docs.length === 0 ? (
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    当前目录下暂无 `.md` 或 `.txt` 文档。让 DeepSeek 在对话中生成文档后点「刷新扫描」即可浏览。
-                  </span>
+            <div className="insp-scroll">
+              {docFileContent ? (
+                docRawMode ? (
+                  <pre className="doc-viewer mono">{docFileContent.content}</pre>
                 ) : (
-                  catalog.docs.map(d => (
-                    <button
-                      key={d.path}
-                      type="button"
-                      className={`file-pill${selectedDocPath === d.path ? ' active' : ''}`}
-                      onClick={() => setSelectedDocPath(d.path)}
-                      title={d.path}
-                    >
-                      <span className="mono">{d.path}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-              <div className="insp-scroll">
-                {docFileContent ? (
-                  docRawMode ? (
-                    <pre className="doc-viewer mono">{docFileContent.content}</pre>
-                  ) : (
-                    <div className="doc-viewer-rich">
-                      <MarkdownView content={docFileContent.content} />
-                    </div>
-                  )
-                ) : (
-                  <div style={{ padding: 24, color: 'var(--muted)' }}>从上方选择一份项目文档阅读。</div>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="file-pill-row">
-                {artifacts.length === 0 ? (
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                    当前会话暂无阶段交接文档（当切换到「研发流水线」运行计划/开发/验收时会记录在此）。
-                  </span>
-                ) : (
-                  artifacts.map(doc => (
-                    <button
-                      key={doc.name}
-                      type="button"
-                      className={`file-pill${selectedArtifact === doc.name ? ' active' : ''}`}
-                      onClick={() => onSelectArtifact(doc.name)}
-                    >
-                      <span>{doc.title}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-              <div className="insp-scroll">
-                {artifactLoading ? (
-                  <div style={{ padding: 20, color: 'var(--muted)' }}>正在读取文档…</div>
-                ) : selectedArtifact ? (
                   <div className="doc-viewer-rich">
-                    <MarkdownView content={artifactContent} />
+                    <MarkdownView content={docFileContent.content} />
                   </div>
-                ) : (
-                  <div style={{ padding: 24, color: 'var(--muted)' }}>选择一个阶段文档查看详细内容。</div>
-                )}
-              </div>
-            </>
+                )
+              ) : (
+                <div className="insp-placeholder">从上方选择一份项目文档阅读。</div>
+              )}
+            </div>
+          ) : (
+            <div className="insp-scroll">
+              {artifactLoading ? (
+                <div className="insp-placeholder">正在读取文档…</div>
+              ) : selectedArtifact ? (
+                <div className="doc-viewer-rich">
+                  <MarkdownView content={artifactContent} />
+                </div>
+              ) : (
+                <div className="insp-placeholder">选择一个阶段文档查看详细内容。</div>
+              )}
+            </div>
           )}
         </>
       )}

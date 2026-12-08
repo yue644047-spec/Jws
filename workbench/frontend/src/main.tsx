@@ -4,6 +4,7 @@ import './styles/studio.css';
 import './styles/workspace.css';
 import './styles/project-manager.css';
 import './styles/live-interaction.css';
+import './styles/director.css';
 import { App } from './App';
 import { LiveAudience } from './components/LiveAudience';
 

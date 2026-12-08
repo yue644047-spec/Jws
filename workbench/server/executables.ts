@@ -3,6 +3,7 @@ import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import type { StudioConfig } from './config.ts';
 import type { ToolAvailability } from './types.ts';
+import { normalizeDeepSeekModel } from '../shared/models.ts';
 
 function scanNewestBinary(baseDir: string, relativeExe: string): string | null {
   if (!existsSync(baseDir)) return null;
@@ -84,6 +85,31 @@ export function resolveAntigravityExecutable(jwsRoot: string, env: NodeJS.Proces
   return null;
 }
 
+export function resolveTraeExecutable(env: NodeJS.ProcessEnv = process.env): string | null {
+  for (const cmd of ['trae-cli', 'trae-cli.exe']) {
+    const onPath = resolveOnPath(cmd, env);
+    if (onPath) return onPath;
+  }
+  const home = env.USERPROFILE ?? env.HOME;
+  if (home) {
+    for (const rel of [
+      join(home, '.local', 'bin', 'trae-cli.exe'),
+      join(home, '.local', 'bin', 'trae-cli'),
+    ]) {
+      if (existsSync(rel)) return rel;
+    }
+  }
+  if (process.platform === 'win32' && env.APPDATA) {
+    for (const rel of [
+      join(env.APPDATA, 'uv', 'tools', 'trae-agent', 'Scripts', 'trae-cli.exe'),
+      join(env.APPDATA, 'uv', 'tools', 'trae-agent', 'bin', 'trae-cli'),
+    ]) {
+      if (existsSync(rel)) return rel;
+    }
+  }
+  return null;
+}
+
 function readEnvFileKey(filePath: string, keyName: string): string | null {
   if (!existsSync(filePath)) return null;
   try {
@@ -126,7 +152,7 @@ export function resolveDeepSeekCredentials(
         credentialField?: unknown;
       };
       if (typeof raw.baseUrl === 'string' && raw.baseUrl.trim()) baseUrl = raw.baseUrl.trim().replace(/\/+$/u, '');
-      if (typeof raw.model === 'string' && raw.model.trim()) model = raw.model.trim();
+      if (typeof raw.model === 'string' && raw.model.trim()) model = normalizeDeepSeekModel(raw.model, model);
       if (typeof raw.credentialFile === 'string' && raw.credentialFile.trim()) {
         credentialFile = resolve(config.jwsRoot, raw.credentialFile.trim());
       }
@@ -164,6 +190,7 @@ export function hasDeepSeekCredential(config: StudioConfig, env: NodeJS.ProcessE
 export function inspectToolAvailability(config: StudioConfig, env: NodeJS.ProcessEnv = process.env): ToolAvailability[] {
   const codexPath = resolveCodexExecutable(env);
   const agyPath = resolveAntigravityExecutable(config.jwsRoot, env);
+  const traePath = resolveTraeExecutable(env);
   const dsCred = resolveDeepSeekCredentials(config, env);
 
   return [
@@ -187,6 +214,15 @@ export function inspectToolAvailability(config: StudioConfig, env: NodeJS.Proces
       available: agyPath !== null,
       path: agyPath,
       reason: agyPath ? null : '未在本机找到 antigravity / agy 可执行文件',
+    },
+    {
+      id: 'trae',
+      name: 'Trae Agent CLI',
+      available: traePath !== null,
+      path: traePath,
+      reason: traePath
+        ? null
+        : '未在本机找到 trae-cli（安装：uv tool install --with docker --with pexpect --with "pydantic<2.12" git+https://github.com/bytedance/trae-agent）',
     },
   ];
 }

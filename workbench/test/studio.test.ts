@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createWorkspaceDirectory, resolveStudioConfig } from '../server/config.ts';
 import { runStandaloneDeepSeekAgent } from '../server/deepseek-agent.ts';
 import { parseInputDocument } from '../server/documents.ts';
-import { inspectToolAvailability, resolveAntigravityExecutable, resolveCodexExecutable, resolveDeepSeekCredentials } from '../server/executables.ts';
+import { inspectToolAvailability, resolveAntigravityExecutable, resolveCodexExecutable, resolveDeepSeekCredentials, resolveTraeExecutable } from '../server/executables.ts';
 import { captureGitBaseline, collectWorkspaceDiff, commitAndPush, hashPaths, listChangedPaths } from '../server/git.ts';
 import { createStudioApiHandler } from '../server/handler.ts';
 import {
@@ -23,6 +23,7 @@ import {
 import type { PipelineRunners } from '../server/runners.ts';
 import { StudioService, parseReviewDecision } from '../server/studio.ts';
 import { TrafficGuard } from '../server/traffic.ts';
+import type { WorkspaceDiff } from '../server/types.ts';
 import { LiveWorkspaceMonitor } from '../server/watcher.ts';
 import {
   listWorkspaceEntries,
@@ -77,10 +78,11 @@ test('discover standalone tools and Jws DeepSeek credentials without DSH checkou
   const jwsRoot = resolve(import.meta.dirname, '..', '..');
   const config = resolveStudioConfig({ jwsRoot });
   const tools = inspectToolAvailability(config);
-  assert.equal(tools.length, 3);
+  assert.equal(tools.length, 4);
   assert.ok(tools.some(t => t.id === 'codex'));
   assert.ok(tools.some(t => t.id === 'deepseek'));
   assert.ok(tools.some(t => t.id === 'antigravity'));
+  assert.ok(tools.some(t => t.id === 'trae'));
   if (resolveCodexExecutable()) {
     assert.equal(tools.find(t => t.id === 'codex')?.available, true);
   }
@@ -89,6 +91,9 @@ test('discover standalone tools and Jws DeepSeek credentials without DSH checkou
   }
   if (resolveAntigravityExecutable(jwsRoot)) {
     assert.equal(tools.find(t => t.id === 'antigravity')?.available, true);
+  }
+  if (resolveTraeExecutable()) {
+    assert.equal(tools.find(t => t.id === 'trae')?.available, true);
   }
 });
 
@@ -268,6 +273,9 @@ test('StudioService runs Codex plan -> DeepSeek dev -> Antigravity review -> rew
 
 /** 建立带本地 bare 上游的临时仓库，避免任何测试触碰真实远端。 */
 function initRepoWithUpstream(root: string): string {
+  // 调用方可能传入尚未创建的 project-a / project-b 子目录；
+  // execFileSync 的 cwd 必须已存在，否则在 Windows 上会抛 ENOENT 并伪装成「找不到 git」。
+  mkdirSync(root, { recursive: true });
   const upstream = join(root, 'upstream.git');
   execFileSync('git', ['init', '--bare', upstream], { cwd: root, stdio: 'ignore' });
   const repo = initTempGitRepo(root);
@@ -317,6 +325,121 @@ test('collectWorkspaceDiff lists every changed file beyond the old 60-file cap a
     const changed = await listChangedPaths(repo);
     assert.equal(changed.length, 71);
   } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('watcher diff broadcasts carry the thread baseline so preexisting edits are not reported as task work', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jws-watcher-baseline-'));
+  const monitor = new LiveWorkspaceMonitor();
+  try {
+    const repo = initRepoWithUpstream(root);
+    // 任务开始前就脏的文件。
+    writeFileSync(join(repo, 'preexisting.txt'), 'before task\n', 'utf8');
+    const baseline = await captureGitBaseline(repo);
+    assert.ok(baseline);
+
+    const diffs: WorkspaceDiff[] = [];
+    monitor.subscribe((event, payload) => {
+      if (event === 'diff') diffs.push(payload as WorkspaceDiff);
+    });
+
+    // 带基线监听：任务前脏文件必须标为 preexisting，本轮新文件标为 task。
+    monitor.watchWorkspace(repo, () => baseline);
+    writeFileSync(join(repo, 'task-new.txt'), 'task work\n', 'utf8');
+
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && !diffs.some(d => d.files.some(f => f.path === 'task-new.txt'))) {
+      await new Promise(r => setTimeout(r, 40));
+    }
+    const withBaseline = diffs.find(d => d.files.some(f => f.path === 'task-new.txt'));
+    assert.ok(withBaseline, 'watcher should broadcast a diff containing the new task file');
+    assert.equal(withBaseline.files.find(f => f.path === 'preexisting.txt')?.ownership, 'preexisting');
+    assert.equal(withBaseline.files.find(f => f.path === 'task-new.txt')?.ownership, 'task');
+
+    // 无基线监听：不得把历史脏改动冒充成本轮交付，一律保守标为 preexisting。
+    diffs.length = 0;
+    monitor.watchWorkspace(repo, undefined);
+    writeFileSync(join(repo, 'task-second.txt'), 'more work\n', 'utf8');
+
+    const deadline2 = Date.now() + 5000;
+    while (Date.now() < deadline2 && !diffs.some(d => d.files.some(f => f.path === 'task-second.txt'))) {
+      await new Promise(r => setTimeout(r, 40));
+    }
+    const withoutBaseline = diffs.find(d => d.files.some(f => f.path === 'task-second.txt'));
+    assert.ok(withoutBaseline, 'watcher should still broadcast without a baseline');
+    assert.ok(
+      withoutBaseline.files.every(f => f.ownership === 'preexisting'),
+      'without a baseline every change must be treated as preexisting, never as task work',
+    );
+  } finally {
+    monitor.dispose();
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test('two projects watched at once keep their own baselines and never report each other changes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jws-multi-project-'));
+  const monitor = new LiveWorkspaceMonitor();
+  try {
+    // 两个独立仓库，各自有任务前就脏的文件，模拟两个项目并行开发。
+    const repoA = initRepoWithUpstream(join(root, 'project-a'));
+    const repoB = initRepoWithUpstream(join(root, 'project-b'));
+    writeFileSync(join(repoA, 'a-preexisting.txt'), 'a before\n', 'utf8');
+    writeFileSync(join(repoB, 'b-preexisting.txt'), 'b before\n', 'utf8');
+    const baselineA = await captureGitBaseline(repoA);
+    const baselineB = await captureGitBaseline(repoB);
+    assert.ok(baselineA);
+    assert.ok(baselineB);
+
+    const diffs: WorkspaceDiff[] = [];
+    monitor.subscribe((event, payload) => {
+      if (event === 'diff') diffs.push(payload as WorkspaceDiff);
+    });
+
+    // 两个项目各自绑定自己的基线。
+    monitor.watchWorkspace(repoA, () => baselineA);
+    monitor.watchWorkspace(repoB, () => baselineB);
+
+    writeFileSync(join(repoA, 'a-task.txt'), 'a task work\n', 'utf8');
+    writeFileSync(join(repoB, 'b-task.txt'), 'b task work\n', 'utf8');
+
+    const deadline = Date.now() + 8000;
+    const hasA = () => diffs.some(d => d.files.some(f => f.path === 'a-task.txt'));
+    const hasB = () => diffs.some(d => d.files.some(f => f.path === 'b-task.txt'));
+    while (Date.now() < deadline && !(hasA() && hasB())) {
+      await new Promise(r => setTimeout(r, 40));
+    }
+
+    const diffA = diffs.find(d => d.files.some(f => f.path === 'a-task.txt'));
+    const diffB = diffs.find(d => d.files.some(f => f.path === 'b-task.txt'));
+    assert.ok(diffA, 'project A should broadcast its own diff');
+    assert.ok(diffB, 'project B should broadcast its own diff');
+
+    // 每个项目的广播只能包含自己的文件，不得串入另一个项目。
+    assert.ok(diffA.files.every(f => !f.path.startsWith('b-')), 'project A diff must not contain project B files');
+    assert.ok(diffB.files.every(f => !f.path.startsWith('a-')), 'project B diff must not contain project A files');
+
+    // 各自的归属判定必须基于各自的基线。
+    assert.equal(diffA.files.find(f => f.path === 'a-preexisting.txt')?.ownership, 'preexisting');
+    assert.equal(diffA.files.find(f => f.path === 'a-task.txt')?.ownership, 'task');
+    assert.equal(diffB.files.find(f => f.path === 'b-preexisting.txt')?.ownership, 'preexisting');
+    assert.equal(diffB.files.find(f => f.path === 'b-task.txt')?.ownership, 'task');
+
+    // 停掉 A 的监听后，B 仍继续正常广播，互不影响。
+    monitor.stopWatch(repoA);
+    assert.deepEqual(monitor.listWatched(), [resolve(repoB)], 'only project B should remain watched');
+    diffs.length = 0;
+    writeFileSync(join(repoB, 'b-after-stop.txt'), 'b still watched\n', 'utf8');
+    const deadline2 = Date.now() + 5000;
+    while (Date.now() < deadline2 && !diffs.some(d => d.files.some(f => f.path === 'b-after-stop.txt'))) {
+      await new Promise(r => setTimeout(r, 40));
+    }
+    const afterStop = diffs.find(d => d.files.some(f => f.path === 'b-after-stop.txt'));
+    assert.ok(afterStop, 'stopping project A must not stop project B watching');
+    assert.equal(afterStop.files.find(f => f.path === 'b-after-stop.txt')?.ownership, 'task');
+  } finally {
+    monitor.dispose();
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
@@ -1153,6 +1276,7 @@ test('runStandaloneDeepSeekAgent summarizes cleanly when maxSteps is reached', a
       model: 'deepseek-chat',
       timeoutMs: 10_000,
       maxSteps: 2,
+      maxContinuations: 0,
     });
     assert.equal(turn, 3);
     assert.equal(lastReqHasTools, false);
