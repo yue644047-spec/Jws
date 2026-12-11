@@ -4,7 +4,7 @@
 
 **本地优先的个人 AI 第二大脑、多 Agent 工作台与手机自动采集系统**
 
-自动从 Android / 鸿蒙手机采集通知、短信与灵感，归档到你常开的 Windows 电脑中形成私有 Markdown 知识库，并由本地多 Agent 协同处理跟进、行情与编码任务 —— **数据 100% 留在本机，零云端绑定。**
+自动从 Android 手机采集通知、短信与灵感，归档到你常开的 Windows 电脑中形成私有 Markdown 知识库，并由本地多 Agent 协同处理跟进、行情与编码任务 —— **数据 100% 留在本机，零云端绑定。**
 
 <p>
   <a href="./README.md">English</a> ·
@@ -22,7 +22,7 @@
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" />
   </a>
   <img src="https://img.shields.io/badge/Node.js-22%2B%20%7C%2024%2B-339933?logo=node.js&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/Mobile-Android%20%26%20HarmonyOS%205-0A59F7" alt="Android & HarmonyOS" />
+  <img src="https://img.shields.io/badge/Mobile-Android-0A59F7" alt="Android" />
   <img src="https://img.shields.io/badge/Privacy-100%25%20Local--First-black" alt="Local-First" />
 </p>
 
@@ -40,7 +40,7 @@
 
 **Jws** 把你常开的 Windows 电脑变成一台**完全属于自己的本地 Jarvis 中枢**，与手机端深度打通：
 
-- **无感自动采集**：安卓与鸿蒙原生客户端自动监听授权通知、新短信、验证码与剪贴板（支持离线持久化队列与幂等补发），直接推送到本机电脑。
+- **无感自动采集**：安卓原生客户端自动监听授权通知、新短信、验证码与剪贴板（支持离线持久化队列与幂等补发），直接推送到本机电脑。
 - **私有第二大脑**：所有原始记录保留为纯文本 Markdown 与本地结构化数据（`hub/data/`），支持接入本地 **Ollama** 离线分类整理。
 - **可落地的本地多 Agent 协作**：自动识别承诺、日程与待办，关联既有资料生成草稿，支持 7×24 国际新闻与行情异动预警、加密手机推送与多模型协同研发。
 
@@ -51,7 +51,7 @@
 | 模块 | 核心能力 | 当前状态 |
 | :--- | :--- | :--- |
 | **个人 AI 工作台** | 基于 React 的桌面/Web 工作台，集成项目空间、多会话线程、知识库与全局问答，与 Hub 共用同一份本地知识大脑（`hub/data/brain/local-brain.json`）。 | 可用 |
-| **手机端自动采集** | 原生 **Android**（Java，API 29+）与 **纯血鸿蒙 HarmonyOS 5**（ArkTS/ArkUI + C++，API 12）双端工程；支持屏幕采集、通知监听、新短信广播、验证码识别与离线队列。 | 安卓可用 / 鸿蒙核心就绪 |
+| **手机端自动采集** | 原生 **Android**（Java，API 29+）客户端工程；支持屏幕采集、通知监听、新短信广播、验证码识别与离线队列。 | 安卓可用 |
 | **加密手机提醒通道** | 一次加密配对、自动重连、离线保留提醒，并追踪 `待发送 → 手机系统已发布 → 已打开` 回执；电脑与手机共用静默时段与频率额度。 | 可用 |
 | **事项跟进与多 Agent 运行时** | 从自然语言中提取责任人与截止时间；一条交办自动拆解给**统筹、工作、记忆、安排、执行**五个角色，对外动作严格登记待确认，重启可断点续跑。 | 可用 |
 | **行情与国际事件 Agent** | 每 60 秒监控 OKX 公开行情（`BTC`/`ETH`/`ZEC`），每 5 分钟独立扫描 BBC/DW/半岛国际快讯并追踪 BLS/FOMC 日程，结合 DeepSeek 生成每日预测、异动预警与 7/30 天复盘。 | 可用 |
@@ -127,7 +127,6 @@ Jws/
 ├── workbench/      # 个人工作台后端服务与 React 前端界面（项目空间、会话、知识库、全局问答）
 ├── desktop/        # Windows 桌面端外壳、托盘菜单与工作台宿主
 ├── android/        # 安卓原生采集与提醒客户端（Java，Android 10 / API 29+）
-├── mobile/         # 纯血鸿蒙原生采集客户端（ArkTS/ArkUI + C++，HarmonyOS 5.0 API 12）
 ├── diagrams/       # 可交互 HTML/SVG/PNG 系统架构图与第二大脑功能图册
 ├── docs/           # 工程架构方案、协议规范、路线图与各专题模块说明
 └── scripts/        # 独立演示脚本、自动化检查与工程工具
@@ -137,12 +136,11 @@ Jws/
 
 ## 手机端工程
 
-两端共用 `POST /api/items` 与基于 `(device, clientId)` 的持久化幂等确认机制，支持离线落盘队列与断网补发。
+安卓端通过 `POST /api/items` 与基于 `(device, clientId)` 的持久化幂等确认机制与本机 Hub 通信，支持离线落盘队列与断网补发。
 
 | 平台 | 工程目录 | 技术栈 | 构建方式 |
 | :--- | :--- | :--- | :--- |
 | **Android 原生** | [`android/`](./android/README.md) | Java，兼容 Android 10 / API 29+ | Android Studio 或根目录执行 `.\Build-Android.ps1`（产物 `artifacts/android/Jws-android-debug.apk`） |
-| **鸿蒙原生** | [`mobile/`](./mobile/README.md) | ArkTS / ArkUI + C++，HarmonyOS 5.0 API 12 | 使用 DevEco Studio 打开 `mobile/` 配置签名并构建 HAP |
 
 手机端接收地址填写局域网地址（如 `http://<电脑IP>:7788`）或已配置好的公网 HTTPS 入口（**不要**在末尾附加 `/api/items`）。
 
@@ -172,7 +170,6 @@ pnpm run test:hub                   # Hub 接收、协作运行时、行情与�
 pnpm run test:workbench             # 工作台服务与宿主测试
 pnpm run test:desktop               # 桌面端测试
 pnpm run typecheck:frontend         # 前端 TypeScript 类型检查
-node scripts/check-mobile.mjs       # 鸿蒙工程与队列静态校验
 node scripts/test-android-core.mjs  # 安卓持久化文件队列与故障恢复测试（需 JDK 17/21）
 ```
 
@@ -189,7 +186,7 @@ node scripts/test-android-core.mjs  # 安卓持久化文件队列与故障恢复
 | 个人工作台配置与安全边界 | [workbench/README.md](./workbench/README.md) |
 | 多 Agent 协作运行时说明 | [docs/agent-runtime.md](./docs/agent-runtime.md) |
 | 事项跟进工作台说明 | [docs/assistant-workflow.md](./docs/assistant-workflow.md) |
-| 手机自动采集与双平台协议 | [docs/automatic-collection.md](./docs/automatic-collection.md) · [docs/mobile-platforms.md](./docs/mobile-platforms.md) · [docs/harmonyos-integration.md](./docs/harmonyos-integration.md) |
+| 手机自动采集与移动端协议 | [docs/automatic-collection.md](./docs/automatic-collection.md) · [docs/mobile-platforms.md](./docs/mobile-platforms.md) |
 | 行情感知与币圈 Agent 说明 | [docs/external-market.md](./docs/external-market.md) · [docs/crypto-agent.md](./docs/crypto-agent.md) |
 
 ---

@@ -4,7 +4,7 @@
 
 **Local-First Personal AI Second Brain, Multi-Agent Workbench & Mobile Auto-Capture System**
 
-Capture context automatically from Android & HarmonyOS, organize everything in a private Markdown/JSON knowledge hub on your PC, and orchestrate specialized AI agents — **100% local-first, zero cloud lock-in.**
+Capture context automatically from Android, organize everything in a private Markdown/JSON knowledge hub on your PC, and orchestrate specialized AI agents — **100% local-first, zero cloud lock-in.**
 
 <p>
   <a href="./README.md"><strong>English</strong></a> ·
@@ -22,7 +22,7 @@ Capture context automatically from Android & HarmonyOS, organize everything in a
     <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" />
   </a>
   <img src="https://img.shields.io/badge/Node.js-22%2B%20%7C%2024%2B-339933?logo=node.js&logoColor=white" alt="Node.js" />
-  <img src="https://img.shields.io/badge/Mobile-Android%20%26%20HarmonyOS%205-0A59F7" alt="Android & HarmonyOS" />
+  <img src="https://img.shields.io/badge/Mobile-Android-0A59F7" alt="Android" />
   <img src="https://img.shields.io/badge/Privacy-100%25%20Local--First-black" alt="Local-First" />
 </p>
 
@@ -40,7 +40,7 @@ Modern personal AI tools force a painful tradeoff: either hand over all your mes
 
 **Jws** turns your always-on Windows PC into a private **Personal Jarvis Hub** connected directly to your phone:
 
-- **Zero-friction capture**: Android & HarmonyOS companion apps silently queue notifications, incoming SMS, verification codes, clipboard items, and optional screen captures directly to your PC over LAN or your own HTTPS tunnel.
+- **Zero-friction capture**: Native Android companion app silently queues notifications, incoming SMS, verification codes, clipboard items, and optional screen captures directly to your PC over LAN or your own HTTPS tunnel.
 - **Private second brain**: Every captured item is preserved as plain Markdown + structured local state (`hub/data/`). Optional local **Ollama** classification runs completely offline.
 - **Actionable multi-agent workbench**: Turn raw commitments, meetings, and tasks into tracked follow-ups, multi-agent plans, market alerts, and code-review pipelines — with explicit human confirmation before any external side effect.
 
@@ -51,7 +51,7 @@ Modern personal AI tools force a painful tradeoff: either hand over all your mes
 | Module | What It Does | Status |
 | :--- | :--- | :--- |
 | **Personal AI Workbench** | React desktop/web workspace uniting project spaces, threads, knowledge base, global Q&A, and a shared local brain (`hub/data/brain/local-brain.json`). | Ready |
-| **Mobile Auto-Capture** | Native **Android** (Java, API 29+) and **HarmonyOS 5** (ArkTS/ArkUI + C++, API 12) apps with offline persistent queues, idempotent delivery, notification/SMS capture, and OTP auto-recognition. | Android Ready / HarmonyOS Core Ready |
+| **Mobile Auto-Capture** | Native **Android** (Java, API 29+) companion app with offline persistent queues, idempotent delivery, notification/SMS capture, and OTP auto-recognition. | Android Ready |
 | **Encrypted Mobile Alerts** | One-time encrypted pairing with auto-reconnect, offline alert retention, and delivery receipts (`pending` → `delivered` → `opened`), honoring quiet hours and rate limits. | Ready |
 | **Task Follow-up & Multi-Agent Runtime** | Extracts owners and deadlines from commitments, links local context, coordinates 5 specialized roles (Coordinator, Work, Memory, Schedule, Execution), and resumes cleanly across restarts. | Ready |
 | **24/7 Market & Macro Agent** | Monitors OKX public tickers (`BTC`, `ETH`, `ZEC`) every 60s, scans global news (BBC, DW, Al Jazeera) every 5m, tracks BLS/FOMC calendars, and runs DeepSeek-powered daily briefings & 7/30-day reviews. | Ready |
@@ -128,7 +128,6 @@ Jws/
 ├── workbench/      # Personal Workbench backend + React frontend (projects, threads, Q&A)
 ├── desktop/        # Windows desktop shell, tray menu & workbench host
 ├── android/        # Native Android companion app (Java, SDK 35 / API 29+)
-├── mobile/         # Native HarmonyOS 5 companion app (ArkTS/ArkUI + C++, API 12)
 ├── diagrams/       # Interactive HTML/SVG/PNG architecture & second-brain atlases
 ├── docs/           # System design specs, protocols, roadmap & feature guides
 └── scripts/        # Demo runner, verification scripts & workspace utilities
@@ -136,14 +135,13 @@ Jws/
 
 ---
 
-## Mobile Companion Apps
+## Mobile Companion App
 
-Both mobile apps push to `POST /api/items` using a shared Bearer token and idempotent `(device, clientId)` delivery with offline disk queues.
+The Android companion app pushes to `POST /api/items` using a shared Bearer token and idempotent `(device, clientId)` delivery with offline disk queues.
 
 | Platform | Directory | Stack | Build / Package |
 | :--- | :--- | :--- | :--- |
 | **Android** | [`android/`](./android/README.md) | Java, Android 10+ (API 29+) | Android Studio or `.\Build-Android.ps1` → `artifacts/android/Jws-android-debug.apk` |
-| **HarmonyOS** | [`mobile/`](./mobile/README.md) | ArkTS / ArkUI + C++, HarmonyOS 5.0 (API 12) | Open `mobile/` in DevEco Studio and build signed HAP |
 
 Point the mobile app to your PC's LAN address (e.g. `http://<PC-IP>:7788`) or your own public HTTPS reverse proxy (do **not** append `/api/items`).
 
@@ -172,8 +170,7 @@ Or run individual checks:
 pnpm run test:hub                # Hub ingestion, runtime, market & crypto agent tests
 pnpm run test:workbench          # Workbench server & host tests
 pnpm run test:desktop            # Desktop shell tests
-pnpm run typecheck:frontend      # React frontend TypeScript check
-node scripts/check-mobile.mjs    # HarmonyOS static & queue verification
+pnpm run typecheck:frontend        # React frontend TypeScript check
 node scripts/test-android-core.mjs # Android file queue & recovery tests (JDK 17/21)
 ```
 
@@ -190,7 +187,7 @@ node scripts/test-android-core.mjs # Android file queue & recovery tests (JDK 17
 | Workbench Usage & Security | [workbench/README.md](./workbench/README.md) |
 | Multi-Agent Runtime Spec | [docs/agent-runtime.md](./docs/agent-runtime.md) |
 | Task Follow-up Workflow | [docs/assistant-workflow.md](./docs/assistant-workflow.md) |
-| Auto-Capture & Mobile Protocols | [docs/automatic-collection.md](./docs/automatic-collection.md) · [docs/mobile-platforms.md](./docs/mobile-platforms.md) · [docs/harmonyos-integration.md](./docs/harmonyos-integration.md) |
+| Auto-Capture & Mobile Protocols | [docs/automatic-collection.md](./docs/automatic-collection.md) · [docs/mobile-platforms.md](./docs/mobile-platforms.md) |
 | Market & Crypto Agent Guide | [docs/external-market.md](./docs/external-market.md) · [docs/crypto-agent.md](./docs/crypto-agent.md) |
 
 ---
