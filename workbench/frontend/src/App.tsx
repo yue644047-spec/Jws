@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { hubApi, studioApi } from './api';
+import { studioApi } from './api';
 import { AppNavigation, VIEW_LABELS, WorkbenchIcon, type NavView } from './components/AppNavigation';
 import { AssetHubView } from './components/AssetHubView';
 import { VoiceLiveAddonView } from './components/VoiceLiveAddonView';
-import { BrainControlView } from './components/BrainControlView';
-import { CryptoView } from './components/CryptoView';
 import { DirectorView, type DirectorSummary } from './components/DirectorView';
 import { DiffInspector, type InspectorTab } from './components/DiffInspector';
-import { InboxView, MattersView, MobileView, SettingsView, WorkView } from './components/HubViews';
+import { SettingsView } from './components/HubViews';
 import { KnowledgeGraphView } from './components/KnowledgeGraphView';
-import { LegacyVaultView } from './components/LegacyVaultView';
 import { ProjectSessionSidebar } from './components/ProjectSessionSidebar';
 import { ProjectManagerView } from './components/ProjectManagerView';
 import { ThreadWorkspace } from './components/ThreadWorkspace';
@@ -100,9 +97,6 @@ export function App() {
   const [hmrFlash, setHmrFlash] = useState(false);
 
   const [referenceDrafts, setReferenceDrafts] = useState<ReferenceDrafts>(readReferenceDrafts);
-  const [openMatters, setOpenMatters] = useState(0);
-  const [unreadCrypto, setUnreadCrypto] = useState(0);
-  const [vaultTotal, setVaultTotal] = useState(0);
 
   useEffect(() => {
     localStorage.setItem('jws-nav-view-v3', view);
@@ -321,16 +315,6 @@ export function App() {
       } catch (error) {
         if (alive) setBootError(error instanceof Error ? error.message : '工作台连接失败');
       }
-
-      void hubApi.assistantOverview().then(res => {
-        if (alive && res.summary?.open !== undefined) setOpenMatters(res.summary.open);
-      }).catch(() => {});
-      void hubApi.cryptoStatus().then(res => {
-        if (alive) setUnreadCrypto(res.alerts.filter(a => a.readAt === null).length);
-      }).catch(() => {});
-      void studioApi.legacyOverview().then(res => {
-        if (alive) setVaultTotal(res.counts.notes + res.counts.sessions);
-      }).catch(() => {});
     })();
     return () => { alive = false; };
   }, [bootAttempt]);
@@ -713,10 +697,10 @@ export function App() {
             type="button"
             className="btn-outline"
             style={{ height: 22, padding: '0 8px', fontSize: 11 }}
-            onClick={() => setView(v => (v === 'brain' ? 'workspace' : 'brain'))}
-            title="在研发演播台与 RSI 自动化迭代中枢（知识大脑 + 在线微调）之间快速切换"
+            onClick={() => setView(v => (v === 'voice' ? 'workspace' : 'voice'))}
+            title="在指挥台演播区与天璇语音/直播实况台之间快速切换"
           >
-            {view === 'brain' ? '回到演播台' : 'RSI 迭代中枢'}
+            {view === 'voice' ? '回到指挥台' : '天璇与实况台'}
           </button>
         </div>
       )}
@@ -724,7 +708,7 @@ export function App() {
       {liveBroadcast && <LiveInteractionPanel open={liveInteractionOpen} threadId={activeThreadId} onClose={() => setLiveInteractionOpen(false)} onAdopt={item => { handleCiteToThread(item); setLiveInteractionOpen(false); }} />}
 
       <div className={`studio-body view-${view}${navCollapsed ? ' nav-collapsed' : ''}`} data-view={view}>
-        <AppNavigation view={view} onChange={setView} liveBroadcast={liveBroadcast} openMatters={openMatters} unreadCrypto={unreadCrypto} vaultTotal={vaultTotal} collapsed={navCollapsed} onToggleCollapse={toggleNavCollapsed} />
+        <AppNavigation view={view} onChange={setView} liveBroadcast={liveBroadcast} collapsed={navCollapsed} onToggleCollapse={toggleNavCollapsed} />
 
         {view === 'workspace' && (
           <>
@@ -934,8 +918,6 @@ export function App() {
           }}
         />}
 
-        {view === 'brain' && <BrainControlView />}
-
         {view === 'assets' && (
           <AssetHubView
             onOpenProjectWorkspace={(cwd, name) => {
@@ -952,71 +934,8 @@ export function App() {
           />
         )}
 
-        {view === 'crypto' && (
-          <CryptoView
-            onUnreadCountChange={setUnreadCrypto}
-            onCiteToThread={handleCiteToThread}
-          />
-        )}
-
         {view === 'knowledge' && <KnowledgeGraphView />}
-        {view === 'inbox' && <InboxView onCiteToThread={handleCiteToThread} onDispatchPipeline={item => {
-          void handleCreateSession({ projectId: activeProject?.id, cwd: activeCwd, mode: 'pipeline', title: `处理资料：${item.title}`, references: [item] }).catch(error => setActionError(error instanceof Error ? error.message : '创建研发会话失败'));
-        }} />}
-
-        {view === 'matters' && <MattersView onOpenCountChange={setOpenMatters} />}
-        {view === 'work' && (
-          <WorkView
-            activeCwd={activeCwd}
-            activeProjectId={activeProject?.id ?? null}
-            studioThreads={threads}
-            onOpenStudioThread={threadId => {
-              setActiveThreadId(threadId);
-              setSelectedArtifact(null);
-              setView('workspace');
-              setInspectorOpen(true);
-              setInspectorTab('live');
-            }}
-            onStartBlankLive={async prompt => {
-              const folder = `live-demo-${Date.now().toString(36).slice(-4)}`;
-              const created = await studioApi.createProject({
-                folderName: folder,
-                createEmptyDir: true,
-                name: `直播演示 ${folder}`,
-              });
-              setStudioProjects(prev => [created, ...prev]);
-              setActiveProjectId(created.id);
-              const session = await studioApi.createThread({
-                projectId: created.id,
-                cwd: created.cwd,
-                title: '空白画布直播自动推进',
-                mode: 'autopilot',
-                model: defaultModel,
-              });
-              setThreads(prev => [session, ...prev]);
-              setActiveThreadId(session.id);
-              setView('workspace');
-              setLiveBroadcast(true);
-              setSidebarOpen(false);
-              setInspectorOpen(true);
-              setWideDisplay(true);
-              setInspectorTab('live');
-              setAutoDirector(true);
-              const started = await studioApi.sendMessage(session.id, { text: prompt, mode: 'autopilot' });
-              handleThreadUpdated(started);
-            }}
-          />
-        )}
-        {view === 'vault' && (
-          <LegacyVaultView
-            onOpenProjectThread={cwd => {
-              void handleCreateSession({ cwd, mode: 'chat' });
-            }}
-            onCiteToThread={handleCiteToThread}
-          />
-        )}
         {view === 'voice' && <VoiceLiveAddonView />}
-        {view === 'mobile' && <MobileView />}
         {view === 'settings' && (
           <SettingsView
             tools={tools}
