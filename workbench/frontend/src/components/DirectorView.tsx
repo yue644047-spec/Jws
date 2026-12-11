@@ -152,6 +152,7 @@ export function DirectorView({
   const [addingNode, setAddingNode] = useState(false);
   const [addNodeTitle, setAddNodeTitle] = useState('');
   const [addNodeSummary, setAddNodeSummary] = useState('');
+  const [addNodeAgentId, setAddNodeAgentId] = useState('');
   const [addNodeParentIds, setAddNodeParentIds] = useState<string[]>([]);
 
   // 底部默认折叠运维抽屉状态
@@ -581,23 +582,44 @@ export function DirectorView({
     }
   };
 
+  const pickDefaultAgentForFlow = (kind?: FlowKind): string => {
+    const preferredByKind: Partial<Record<FlowKind, string[]>> = {
+      blueprint: ['docs-architect', 'design-systems', 'project-lead-builtin'],
+      research: ['researcher-builtin', 'research-intel'],
+      frontend: ['dev-frontend-ui', 'dev-ui-design'],
+      backend: ['dev-backend-arch', 'dev-desktop-node'],
+      gameplay: ['dev-gameplay-ai', 'dev-godot', 'dev-unity', 'dev-web-2d'],
+      art_audio: ['dev-tech-art-audio', 'dev-ui-design'],
+      qa: ['qa-readonly', 'qa-test-security'],
+      release: ['ops-release', 'dev-backend-arch'],
+    };
+    const candidates = (kind ? preferredByKind[kind] : undefined) ?? ['dev-backend-arch', 'dev-frontend-ui'];
+    for (const id of candidates) {
+      if (agents.some(a => a.id === id)) return id;
+    }
+    return agents.find(a => a.id !== 'agent-builder' && a.id !== 'dev-builtin')?.id ?? 'dev-builtin';
+  };
+
   const handleAddNode = async () => {
     if (!detail || !activeFlow || !addNodeTitle.trim()) return;
     const newId = `node-${Date.now().toString(36)}`;
     const parents = addNodeParentIds.filter(id => activeFlow.nodes.some(n => n.id === id));
+    const chosenAgentId = addNodeAgentId || pickDefaultAgentForFlow(activeFlow.kind);
+    const chosenAgent = agents.find(a => a.id === chosenAgentId);
     const ops: Parameters<typeof studioApi.patchDirectorFlow>[1]['operations'] = [
       {
         op: 'add_node',
         node: {
           id: newId,
           title: addNodeTitle.trim(),
-          plainSummary: addNodeSummary.trim() || '在隔离分支中完成实现并通过测试与只读验收',
+          plainSummary: addNodeSummary.trim() || `由「${chosenAgent?.name ?? chosenAgentId}」按岗位职责完成本节点目标`,
           inputs: parents.length > 0 ? parents.map(pid => activeFlow.nodes.find(n => n.id === pid)?.title ?? pid) : ['项目需求'],
-          outputs: ['代码改动与验收报告'],
-          acceptanceCriteria: ['实现约定功能', '测试通过且受保护测试未被修改'],
+          outputs: chosenAgent?.permissionCap.canWriteCode === false ? ['契约/方案或验收报告'] : ['代码改动与验收报告'],
+          acceptanceCriteria: ['实现约定功能', '通过对应岗位验证标准'],
           budgetLimitUsd: detail.project.budgetLimitUsd,
           timeoutMs: 120_000,
-          assignedAgentId: 'dev-builtin',
+          assignedAgentId: chosenAgentId,
+          ...(chosenAgent && chosenAgent.skills.length > 0 ? { requiredSkills: chosenAgent.skills.slice(0, 3) } : {}),
         },
       },
       ...parents.map(pid => ({ op: 'add_edge' as const, from: pid, to: newId, label: '依赖推进' })),
@@ -606,6 +628,7 @@ export function DirectorView({
     if (next) {
       setAddNodeTitle('');
       setAddNodeSummary('');
+      setAddNodeAgentId('');
       setAddNodeParentIds([]);
       setAddingNode(false);
     }
@@ -1262,6 +1285,20 @@ export function DirectorView({
                       value={addNodeSummary}
                       onChange={e => setAddNodeSummary(e.target.value)}
                     />
+                    <select
+                      aria-label="指派专业 Agent 岗位"
+                      value={addNodeAgentId || pickDefaultAgentForFlow(flowCurrent.kind)}
+                      onChange={e => setAddNodeAgentId(e.target.value)}
+                    >
+                      {[
+                        ...agents.filter(a => a.id !== 'agent-builder' && a.id !== 'dev-builtin'),
+                        ...agents.filter(a => a.id === 'dev-builtin'),
+                      ].map(a => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}（{a.permissionCap.canWriteCode ? '工程轨' : a.category === 'qa' ? '只读验收' : '只读规划'}）
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   <div className="flow-parent-picker">
                     <span>前置依赖（不选则并行起步）：</span>

@@ -25,6 +25,7 @@ const BUILTINS = [
   { id: 'verification', name: '项目验证', description: '运行项目已有测试、类型检查或 lint 脚本，返回退出码。', tools: ['run_tests'] },
   { id: 'knowledge', name: '知识检索', description: '通过同一份知识大脑服务检索当前项目、领域和全局资料。', tools: ['search_knowledge'] },
   { id: 'factory', name: '插件工厂', description: '按模板生成可立即调用的插件，保存预设并统一管理。', tools: ['create_plugin'] },
+  { id: 'local_agents', name: '本地项目 Agent（MCP）', description: '发现并唤醒本地项目目录（如 D:\\app\\resume）中的专职 Agent，自动加载其 AGENTS.md 与专属技能并在目标目录隔离运行。', tools: ['list_local_agents', 'inspect_local_agent', 'run_local_agent_command', 'invoke_local_agent'] },
   { id: 'dsh', name: 'DSH 插件', description: '调用 DeepSeek Harness 插件运行时中已安装的第三方工具。', tools: [] },
 ];
 const TEMPLATES: PluginSnapshot['templates'] = [
@@ -193,7 +194,12 @@ export class AgentPluginFactory {
     return this.snapshot();
   }
   registry(context: AgentToolContext): AgentToolRegistry {
-    const core = builtinAgentTools({ ...context, brain: this.brain(), searchRoots: [this.config.jwsRoot, join(this.config.jwsRoot, 'desktop'), context.cwd] });
+    const core = builtinAgentTools({
+      ...context,
+      projectsRoot: context.projectsRoot ?? this.config.projectsRoot,
+      brain: this.brain(),
+      searchRoots: [this.config.jwsRoot, join(this.config.jwsRoot, 'desktop'), context.cwd],
+    });
     const usable = () => core.filter(tool => this.enabled(tool.plugin));
     const customTools = () => this.load().custom.filter(plugin => this.enabled(plugin.id) && usable().some(t => t.definition.function.name === TEMPLATE_TOOL[plugin.template]));
     const dshToolsNow = () => {

@@ -444,6 +444,13 @@ export function FlowCanvas({
             const isConnectOrigin = connectFromId === node.id;
             const agentObj = agentById.get(node.assignedAgentId || 'dev-builtin');
             const roleLabel = agentObj?.name ?? (node.assignedAgentId || '开发 Agent');
+            const trackLabel = !agentObj
+              ? '工程轨'
+              : !agentObj.permissionCap.canWriteCode
+                ? agentObj.category === 'qa'
+                  ? '只读验收'
+                  : '只读规划'
+                : '工程轨';
             const nodeSkills = (node.requiredSkills && node.requiredSkills.length > 0 ? node.requiredSkills : agentObj?.skills) ?? [];
             return (
               <div
@@ -475,7 +482,9 @@ export function FlowCanvas({
                       {statusLabels[node.status] ?? node.status}
                     </span>
                   </div>
-                  <div className="flow-node-role" title={roleLabel}>{roleLabel}</div>
+                  <div className="flow-node-role" title={`${trackLabel} · ${roleLabel}`}>
+                    [{trackLabel}] {roleLabel}
+                  </div>
                   {nodeSkills.length > 0 && (
                     <div className="flow-node-skills" title={nodeSkills.join(', ')}>
                       {nodeSkills.slice(0, 2).map(sk => (

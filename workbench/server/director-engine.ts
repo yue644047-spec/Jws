@@ -51,10 +51,13 @@ import {
   authorPureTextSkill,
   checkBeforeHiring,
   claimResourceToProject,
+  describeAgentRoleBoundary,
   diffResourceRevisions,
   hireOrUpdateAgent,
   initLocalGitRepository,
   inspectExistingRepository,
+  recommendAgentForTask,
+  resolveAgentExecutionTrack,
   resolveAgentSkillContext,
   rollbackResourceAsset,
   saveResourceRevision,
@@ -63,6 +66,7 @@ import {
   scanLocalSkills,
   trialChatAgent,
   upgradeAgentFromFeedback,
+  type AgentExecutionTrack,
 } from './director-assets.ts';
 import { DirectorDatabase, DirectorError } from './director-db.ts';
 import {
@@ -105,6 +109,8 @@ export interface DirectorDevelopRequest {
   prompt: string;
   acceptanceCriteria: string[];
   assignedAgent?: AgentManifest;
+  executionTrack?: AgentExecutionTrack;
+  upstreamContext?: string;
   loadedSkills?: LoadedSkillExcerpt[];
   sharedMemories?: ProjectMemoryEntry[];
   l3Authorized?: boolean;
@@ -125,6 +131,8 @@ export interface DirectorReviewRequest {
   worktreePath: string;
   acceptanceCriteria: string[];
   assignedAgent?: AgentManifest;
+  executionTrack?: AgentExecutionTrack;
+  upstreamContext?: string;
   loadedSkills?: LoadedSkillExcerpt[];
   sharedMemories?: ProjectMemoryEntry[];
   l3Authorized?: boolean;
@@ -156,6 +164,11 @@ export interface DirectorAdapters {
 function createDefaultAdapters(runners: PipelineRunners): DirectorAdapters {
   return {
     async develop(req) {
+      const track =
+        req.executionTrack ??
+        (req.assignedAgent ? resolveAgentExecutionTrack(req.assignedAgent) : 'code_engineering');
+      const isReadonlyDesign = track === 'readonly_design';
+      const roleBoundary = req.assignedAgent ? describeAgentRoleBoundary(req.assignedAgent) : '';
       const skillBlock =
         req.loadedSkills && req.loadedSkills.length > 0
           ? [
@@ -164,11 +177,18 @@ function createDefaultAdapters(runners: PipelineRunners): DirectorAdapters {
             ].join('\n\n')
           : '';
       const prompt = [
-        `你正在隔离工作区中执行节点任务：${req.node.title}`,
+        isReadonlyDesign
+          ? `你正在只读规划/设计轨中执行节点任务：${req.node.title}`
+          : `你正在隔离工作区中执行节点任务：${req.node.title}`,
         req.assignedAgent ? `你的岗位定位：${req.assignedAgent.name} — ${req.assignedAgent.summary}` : '',
+        roleBoundary,
         `任务目标：${req.prompt}`,
+        req.upstreamContext ? `上游专业岗位已交付契约与摘要：\n${req.upstreamContext}` : '',
         '冻结验收标准：',
         ...req.acceptanceCriteria.map((c, idx) => `${String(idx + 1)}. ${c}`),
+        isReadonlyDesign
+          ? '请输出清晰可执行的 Markdown 方案/接口契约/验收清单（严禁要求或假装修改了仓库源码），供下游工程岗位直接消费。'
+          : '',
         skillBlock,
         req.previousError ? `上次失败原因，请先修复：\n${req.previousError}` : '',
       ]
@@ -178,14 +198,18 @@ function createDefaultAdapters(runners: PipelineRunners): DirectorAdapters {
       const out = await runners.runDeepSeek({
         cwd: req.worktreePath,
         prompt,
+        ...(isReadonlyDesign ? { disableTools: true, maxSteps: 1 } : {}),
         ...(req.assignedAgent?.systemPrompt ? { systemPrompt: req.assignedAgent.systemPrompt } : {}),
         projectId: req.run.projectId,
         threadId: req.run.id,
         signal: req.signal,
       });
       return {
-        summary: sanitizeLogText(out.finalResponse.slice(0, 600) || '开发执行完成'),
-        costUsd: 0.02,
+        summary: sanitizeLogText(
+          out.finalResponse.slice(0, isReadonlyDesign ? 2400 : 600) ||
+            (isReadonlyDesign ? '只读规划与契约产物已生成' : '开发执行完成'),
+        ),
+        costUsd: isReadonlyDesign ? 0.01 : 0.02,
       };
     },
 
@@ -193,9 +217,12 @@ function createDefaultAdapters(runners: PipelineRunners): DirectorAdapters {
       const reviewPrompt = [
         `请作为只读独立验收官核对节点「${req.node.title}」是否满足冻结验收标准：`,
         ...req.acceptanceCriteria.map((c, idx) => `${String(idx + 1)}. ${c}`),
+        req.upstreamContext ? `上游交付契约参考：\n${req.upstreamContext}` : '',
         `测试标准输出摘要：\n${req.testStdout.slice(0, 1200)}`,
         '请只读审查工作区改动并明确给出 PASS 或 REWORK 及理由。',
-      ].join('\n\n');
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       try {
         const result = await runners.runAntigravity({
@@ -832,6 +859,14 @@ export class DirectorService {
     const orderedNodes = topologicalOrder(flow.nodes, flow.edges);
     const runWorktreeDir = join(this.worktreesRoot, runId);
     const completedBranches: Array<{ nodeId: string; branchName: string }> = [];
+    const upstreamDeliverables = new Map<string, string>();
+    const buildUpstreamContext = (targetNodeId: string): string | undefined => {
+      const parentIds = flow.edges.filter(e => e.to === targetNodeId).map(e => e.from);
+      const chunks = parentIds
+        .map(pid => upstreamDeliverables.get(pid))
+        .filter((item): item is string => Boolean(item));
+      return chunks.length > 0 ? chunks.join('\n\n---\n\n') : undefined;
+    };
 
     for (const node of orderedNodes) {
       if (opts.signal.aborted) return;
@@ -842,9 +877,20 @@ export class DirectorService {
 
       if (currentNode.status === 'completed') {
         const passed = existingAttempts.find(a => a.status === 'passed');
-        if (passed) completedBranches.push({ nodeId: node.id, branchName: passed.branchName });
+        if (passed && passed.branchName && passed.branchName !== run.integrationBranch) {
+          completedBranches.push({ nodeId: node.id, branchName: passed.branchName });
+        }
         continue;
       }
+
+      let assignedAgent: AgentManifest;
+      try {
+        assignedAgent = this.db.getAgentManifest(currentNode.assignedAgentId ?? 'dev-builtin');
+      } catch {
+        assignedAgent = this.db.getAgentManifest('dev-builtin');
+      }
+      const executionTrack = resolveAgentExecutionTrack(assignedAgent);
+      const upstreamContext = buildUpstreamContext(node.id);
 
       let previousError: string | undefined = existingAttempts[existingAttempts.length - 1]?.errorSummary;
       let nodeSucceeded = false;
@@ -855,18 +901,27 @@ export class DirectorService {
         const attemptIndex = existingAttempts.length + (retry - currentNode.retryCount) + 1;
         const attemptId = `att-${randomUUID().slice(0, 10)}`;
 
-        // 若上次是被中断或保留了 Worktree，复用同一个隔离目录继续修复。
+        // 仅工程写代码轨需要创建隔离 Git Worktree；只读规划轨使用隔离暂存目录（绝不污染主工作区），只读验收轨基于当前基线审查。
         const lastAttempt = existingAttempts[existingAttempts.length - 1];
-        const wt =
-          lastAttempt && existsSync(lastAttempt.worktreePath)
-            ? { worktreePath: lastAttempt.worktreePath, branchName: lastAttempt.branchName }
-            : await createNodeWorktree(project.cwd, runWorktreeDir, runId, node.id, attemptIndex, run.integrationBranch);
+        let wt: { worktreePath: string; branchName: string };
+        if (executionTrack === 'code_engineering') {
+          wt =
+            lastAttempt && existsSync(lastAttempt.worktreePath) && lastAttempt.branchName !== run.integrationBranch
+              ? { worktreePath: lastAttempt.worktreePath, branchName: lastAttempt.branchName }
+              : await createNodeWorktree(project.cwd, runWorktreeDir, runId, node.id, attemptIndex, run.integrationBranch);
+        } else if (executionTrack === 'readonly_design') {
+          const readonlyDir = join(runWorktreeDir, `readonly-${node.id}-a${String(attemptIndex)}`);
+          mkdirSync(readonlyDir, { recursive: true });
+          wt = { worktreePath: readonlyDir, branchName: run.integrationBranch };
+        } else {
+          wt = { worktreePath: project.cwd, branchName: run.integrationBranch };
+        }
 
         const attempt: TaskAttempt = {
           id: attemptId,
           runId,
           nodeId: node.id,
-          agentId: currentNode.assignedAgentId ?? 'dev-builtin',
+          agentId: assignedAgent.id,
           modelAdapter: opts.modelAdapter,
           attemptIndex,
           worktreePath: wt.worktreePath,
@@ -900,30 +955,6 @@ export class DirectorService {
           return;
         }
 
-        const invStart = beginToolInvocation(this.db, {
-          attemptId,
-          toolName: 'adapter.develop',
-          argsSummary: `${node.title} (尝试 #${String(attemptIndex)})`,
-          argsPayload: JSON.stringify({ nodeId: node.id, attemptIndex, worktreePath: wt.worktreePath }),
-          idempotencyKey: `dev:${attempt.idempotencyKey}`,
-          riskLevel: 'workspace_write',
-        });
-
-        this.db.appendEvent({
-          projectId: project.id,
-          runId,
-          nodeId: node.id,
-          type: 'attempt_started',
-          headline: `开始执行「${node.title}」（第 ${String(attemptIndex)} 次尝试）`,
-          plainDetail: `已在隔离分支 ${wt.branchName} 派发开发任务。`,
-        });
-
-        let assignedAgent: AgentManifest;
-        try {
-          assignedAgent = this.db.getAgentManifest(attempt.agentId);
-        } catch {
-          assignedAgent = this.db.getAgentManifest('dev-builtin');
-        }
         const skillCtx = resolveAgentSkillContext(
           this.config.jwsRoot,
           this.config.hubDataDir,
@@ -942,39 +973,172 @@ export class DirectorService {
           });
         }
 
-        let devResult: DirectorDevelopResult;
-        try {
-          const sharedMemories = this.db.listMemories(project.id, false);
-          const l3Grant = this.db.getL3Grant(project.id);
-          devResult = await this.adapters.develop({
-            run,
-            node: currentNode,
-            attempt,
-            worktreePath: wt.worktreePath,
-            prompt: opts.prompt,
-            acceptanceCriteria: currentNode.acceptanceCriteria,
-            assignedAgent,
-            loadedSkills: skillCtx.loadedSkills,
-            sharedMemories,
-            l3Authorized: l3Grant.granted,
-            previousError,
-            signal: opts.signal,
+        // === 分轨 A：只读规划 / 策划 / 架构文档 / 调研轨（不改代码，产出契约文档供下游消费） ===
+        if (executionTrack === 'readonly_design') {
+          const invPlan = beginToolInvocation(this.db, {
+            attemptId,
+            toolName: 'adapter.readonly_design',
+            argsSummary: `${assignedAgent.name} · ${node.title} (尝试 #${String(attemptIndex)})`,
+            argsPayload: JSON.stringify({ nodeId: node.id, agentId: assignedAgent.id, attemptIndex, track: executionTrack }),
+            idempotencyKey: `design:${attempt.idempotencyKey}`,
+            riskLevel: 'read_only',
           });
-          finishToolInvocation(this.db, invStart.invocation.id, 'succeeded', devResult.summary);
-        } catch (err) {
+
+          this.db.appendEvent({
+            projectId: project.id,
+            runId,
+            nodeId: node.id,
+            type: 'attempt_started',
+            headline: `只读规划轨开始：「${assignedAgent.name}」执行「${node.title}」`,
+            plainDetail: '该岗位为只读设计/调研角色，仅产出契约或方案文档，不修改源码分支。',
+          });
+
+          let designResult: DirectorDevelopResult;
+          try {
+            const sharedMemories = this.db.listMemories(project.id, false);
+            const l3Grant = this.db.getL3Grant(project.id);
+            designResult = await this.adapters.develop({
+              run,
+              node: currentNode,
+              attempt,
+              worktreePath: wt.worktreePath,
+              prompt: opts.prompt,
+              acceptanceCriteria: currentNode.acceptanceCriteria,
+              assignedAgent,
+              executionTrack,
+              upstreamContext,
+              loadedSkills: skillCtx.loadedSkills,
+              sharedMemories,
+              l3Authorized: l3Grant.granted,
+              previousError,
+              signal: opts.signal,
+            });
+            finishToolInvocation(this.db, invPlan.invocation.id, 'succeeded', designResult.summary);
+          } catch (err) {
+            if (opts.signal.aborted) {
+              finishToolInvocation(this.db, invPlan.invocation.id, 'failed', '急停中止');
+              this.db.releaseBudget(ledgerId);
+              const cur = this.db.getAttempt(attemptId);
+              if (cur.status === 'running') this.db.updateAttemptStatus(attemptId, 'interrupted', { errorSummary: '急停中止' });
+              return;
+            }
+            const msg = sanitizeLogText(err instanceof Error ? err.message : '只读规划执行失败');
+            finishToolInvocation(this.db, invPlan.invocation.id, 'failed', msg);
+            this.db.releaseBudget(ledgerId);
+            this.db.updateAttemptStatus(attemptId, 'rework', { errorSummary: msg });
+            previousError = msg;
+            continue;
+          }
+
           if (opts.signal.aborted) {
-            finishToolInvocation(this.db, invStart.invocation.id, 'failed', '急停中止');
             this.db.releaseBudget(ledgerId);
             const cur = this.db.getAttempt(attemptId);
-            if (cur.status === 'running') this.db.updateAttemptStatus(attemptId, 'interrupted', { errorSummary: '急停中止，保留 Worktree' });
+            if (cur.status === 'running') this.db.updateAttemptStatus(attemptId, 'interrupted');
             return;
           }
-          const msg = sanitizeLogText(err instanceof Error ? err.message : '开发执行失败');
-          finishToolInvocation(this.db, invStart.invocation.id, 'failed', msg);
-          this.db.releaseBudget(ledgerId);
-          this.db.updateAttemptStatus(attemptId, 'rework', { errorSummary: msg });
-          previousError = msg;
-          continue;
+
+          const docMeta = this.writeArtifactFile(
+            runId,
+            `${node.id}-a${String(attemptIndex)}-deliverable.md`,
+            `# ${node.title}\n\n- 负责岗位：${assignedAgent.name}（${assignedAgent.id}）\n- 执行轨道：只读规划/契约轨（无代码写权限）\n\n## 交付内容\n\n${designResult.summary}\n`,
+          );
+          const docArtifact: Artifact = {
+            id: `art-${randomUUID().slice(0, 8)}`,
+            runId,
+            nodeId: node.id,
+            kind: 'doc',
+            title: `${assignedAgent.name} · 契约/方案交付物`,
+            ...docMeta,
+            createdAt: Date.now(),
+          };
+          this.db.insertArtifact(docArtifact);
+          this.db.settleBudget(ledgerId, designResult.costUsd, designResult.providerRequestId);
+          this.db.updateAttemptStatus(attemptId, 'passed', { costUsd: designResult.costUsd });
+          this.db.setFlowNodeRuntime(run.flowId, node.id, {
+            status: 'completed',
+            latestAttemptId: attemptId,
+            artifactIds: [...currentNode.artifactIds, docArtifact.id],
+            retryCount: retry,
+          });
+          upstreamDeliverables.set(node.id, `【${assignedAgent.name} · ${node.title}】\n${designResult.summary}`);
+          this.db.appendEvent({
+            projectId: project.id,
+            runId,
+            nodeId: node.id,
+            type: 'node_completed',
+            headline: `节点「${node.title}」已由「${assignedAgent.name}」产出只读契约并移交下游`,
+            plainDetail: '只读规划/设计轨已完成文档落盘，未修改工作区源码。',
+          });
+          nodeSucceeded = true;
+          break;
+        }
+
+        // === 分轨 B：独立只读验收轨（跳过代码改动，直接校验测试并只读评审） ===
+        let devResult: DirectorDevelopResult = { summary: '独立只读验收轨（跳过代码修改）', costUsd: 0 };
+
+        if (executionTrack === 'code_engineering') {
+          const invStart = beginToolInvocation(this.db, {
+            attemptId,
+            toolName: 'adapter.develop',
+            argsSummary: `${assignedAgent.name} · ${node.title} (尝试 #${String(attemptIndex)})`,
+            argsPayload: JSON.stringify({ nodeId: node.id, agentId: assignedAgent.id, attemptIndex, worktreePath: wt.worktreePath }),
+            idempotencyKey: `dev:${attempt.idempotencyKey}`,
+            riskLevel: 'workspace_write',
+          });
+
+          this.db.appendEvent({
+            projectId: project.id,
+            runId,
+            nodeId: node.id,
+            type: 'attempt_started',
+            headline: `开始执行「${node.title}」（${assignedAgent.name} · 第 ${String(attemptIndex)} 次尝试）`,
+            plainDetail: `已在隔离分支 ${wt.branchName} 派发给「${assignedAgent.name}」。`,
+          });
+
+          try {
+            const sharedMemories = this.db.listMemories(project.id, false);
+            const l3Grant = this.db.getL3Grant(project.id);
+            devResult = await this.adapters.develop({
+              run,
+              node: currentNode,
+              attempt,
+              worktreePath: wt.worktreePath,
+              prompt: opts.prompt,
+              acceptanceCriteria: currentNode.acceptanceCriteria,
+              assignedAgent,
+              executionTrack,
+              upstreamContext,
+              loadedSkills: skillCtx.loadedSkills,
+              sharedMemories,
+              l3Authorized: l3Grant.granted,
+              previousError,
+              signal: opts.signal,
+            });
+            finishToolInvocation(this.db, invStart.invocation.id, 'succeeded', devResult.summary);
+          } catch (err) {
+            if (opts.signal.aborted) {
+              finishToolInvocation(this.db, invStart.invocation.id, 'failed', '急停中止');
+              this.db.releaseBudget(ledgerId);
+              const cur = this.db.getAttempt(attemptId);
+              if (cur.status === 'running') this.db.updateAttemptStatus(attemptId, 'interrupted', { errorSummary: '急停中止，保留 Worktree' });
+              return;
+            }
+            const msg = sanitizeLogText(err instanceof Error ? err.message : '开发执行失败');
+            finishToolInvocation(this.db, invStart.invocation.id, 'failed', msg);
+            this.db.releaseBudget(ledgerId);
+            this.db.updateAttemptStatus(attemptId, 'rework', { errorSummary: msg });
+            previousError = msg;
+            continue;
+          }
+        } else {
+          this.db.appendEvent({
+            projectId: project.id,
+            runId,
+            nodeId: node.id,
+            type: 'attempt_started',
+            headline: `独立只读验收轨开始：「${assignedAgent.name}」审查「${node.title}」`,
+            plainDetail: '该岗位为只读验收角色，跳过源码修改，直接执行测试核验与独立审查。',
+          });
         }
 
         if (opts.signal.aborted) {
@@ -1097,6 +1261,8 @@ export class DirectorService {
           worktreePath: wt.worktreePath,
           acceptanceCriteria: currentNode.acceptanceCriteria,
           assignedAgent,
+          executionTrack,
+          upstreamContext,
           loadedSkills: skillCtx.loadedSkills,
           sharedMemories: reviewMemories,
           l3Authorized: reviewL3Grant.granted,
@@ -1141,8 +1307,11 @@ export class DirectorService {
           continue;
         }
 
-        // 4) 提交隔离分支改动，由确定性状态机独占将节点翻绿
-        await commitWorktreeChanges(wt.worktreePath, `jws: ${node.title} (attempt ${String(attemptIndex)})`);
+        // 4) 提交隔离分支改动（仅工程编码轨），由确定性状态机独占将节点翻绿
+        if (executionTrack === 'code_engineering') {
+          await commitWorktreeChanges(wt.worktreePath, `jws: ${node.title} (attempt ${String(attemptIndex)})`);
+          completedBranches.push({ nodeId: node.id, branchName: wt.branchName });
+        }
         this.db.updateAttemptStatus(attemptId, 'passed', { costUsd: totalCost });
         this.db.setFlowNodeRuntime(run.flowId, node.id, {
           status: 'completed',
@@ -1150,16 +1319,19 @@ export class DirectorService {
           artifactIds: [...currentNode.artifactIds, testArtifact.id, qaArtifact.id],
           retryCount: retry,
         });
+        upstreamDeliverables.set(
+          node.id,
+          `【${assignedAgent.name} · ${node.title}】\n${executionTrack === 'code_engineering' ? devResult.summary : reviewRes.summary}`,
+        );
         this.db.appendEvent({
           projectId: project.id,
           runId,
           nodeId: node.id,
           type: 'node_completed',
-          headline: `节点「${node.title}」已通过测试与独立验收`,
+          headline: `节点「${node.title}」已由「${assignedAgent.name}」通过测试与独立验收`,
           plainDetail: '状态机已核验测试日志、测试完整性与只读验收报告，正式将节点标记为完成。',
         });
 
-        completedBranches.push({ nodeId: node.id, branchName: wt.branchName });
         nodeSucceeded = true;
         break;
       }
@@ -1729,6 +1901,12 @@ export class DirectorService {
     const kind: FlowKind = input.kind ?? 'blueprint';
     const summary = input.summary?.trim();
     const upstreamFlowIds = input.upstreamFlowIds?.filter(id => id.trim().length > 0);
+    const defaultRec = recommendAgentForTask(
+      this.db.listAgentManifests(),
+      `${title} ${summary ?? ''}`.trim(),
+      '',
+      kind,
+    );
     const nodes: FlowNode[] =
       input.nodes && input.nodes.length > 0
         ? input.nodes.map(n => ({ ...n, status: 'pending', artifactIds: [], retryCount: 0 }))
@@ -1736,13 +1914,14 @@ export class DirectorService {
             {
               id: `node-${randomUUID().slice(0, 6)}`,
               title: `${title} · 起始步骤`,
-              plainSummary: `在「${title}」中完成第一阶段目标并核对输出产物`,
+              plainSummary: `由「${defaultRec.agent.name}」在「${title}」中完成第一阶段目标并核对输出产物`,
               inputs: ['已确认需求'],
               outputs: ['阶段文档或可执行改动'],
               acceptanceCriteria: ['交付内容完整且符合当前 Flow 目标'],
               budgetLimitUsd: project.budgetLimitUsd,
               timeoutMs: 120_000,
-              assignedAgentId: kind === 'research' ? 'researcher-builtin' : 'dev-builtin',
+              assignedAgentId: defaultRec.agent.id,
+              requiredSkills: defaultRec.matchedSkills,
               status: 'pending',
               artifactIds: [],
               retryCount: 0,

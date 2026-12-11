@@ -8,6 +8,11 @@ import { parseInputDocument } from './documents.ts';
 import { execGit } from './git.ts';
 import { confineWorkspacePath, readWorkspaceFile } from './workspace-assets.ts';
 import { fetchPublicPage } from './public-web.ts';
+import {
+  discoverLocalProjectAgents,
+  inspectLocalProjectAgent,
+  runLocalProjectCommand,
+} from './local-project-agents.ts';
 
 export interface AgentToolOutcome { output: string; path?: string; action?: 'write' | 'edit' | 'cmd' }
 export interface AgentToolDefinition {
@@ -27,6 +32,9 @@ export interface AgentToolContext {
   domainId?: string;
   askUser?: (input: Record<string, unknown>) => Promise<QuestionAnswer>;
   updatePlan?: (input: Record<string, unknown>) => AgentPlan;
+  projectsRoot?: string;
+  delegationDepth?: number;
+  invokeLocalAgent?: (input: { target: string; task: string; readOnly?: boolean }) => Promise<string>;
 }
 export interface RegisteredAgentTool {
   plugin: string;
@@ -218,6 +226,43 @@ export function builtinAgentTools(ctx: AgentToolContext): RegisteredAgentTool[] 
     explanation: string,
     steps: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', properties: { step: string, status: { type: 'string', enum: ['pending', 'in_progress', 'completed'] } }, required: ['step', 'status'], additionalProperties: false } },
   }, ['steps'], args => ({ output: JSON.stringify(ctx.updatePlan!(args)) }));
+  if (ctx.projectsRoot && !(ctx.delegationDepth && ctx.delegationDepth >= 1)) {
+    const root = ctx.projectsRoot;
+    add('local_agents', 'list_local_agents', '列出本地项目根目录（如 D:\\app）下所有可唤醒的专职本地项目 Agent（如 resume），返回其工作目录、身份简介、专属技能与脚本入口', {
+      includeAll: { type: 'boolean', description: '是否列出全部一级目录；默认 false 仅列包含 AGENTS.md 或专属技能的项目' },
+    }, [], args => ({
+      output: boundedOutput(JSON.stringify({ projectsRoot: root, agents: discoverLocalProjectAgents(root, { includeAll: args.includeAll === true }) }, null, 2)),
+    }));
+    add('local_agents', 'inspect_local_agent', '读取指定本地项目（如 resume）的 AGENTS.md 工作约定、专属 Skill 规范与脚本入口', {
+      target: { type: 'string', description: '本地项目目录名，例如 resume' },
+    }, ['target'], args => ({
+      output: boundedOutput(JSON.stringify(inspectLocalProjectAgent(root, requiredString(args, 'target', 120)), null, 2)),
+    }));
+    add('local_agents', 'run_local_agent_command', '在指定本地项目目录（如 resume）内安全执行其命令行/体检/出稿/评分脚本并返回真实输出', {
+      target: { type: 'string', description: '本地项目目录名，例如 resume' },
+      command: { type: 'string', description: '要在目标项目目录内执行的命令' },
+      timeoutMs: { type: 'number', description: '超时时间（毫秒），默认 120000' },
+    }, ['target', 'command'], async args => {
+      const target = requiredString(args, 'target', 120);
+      const command = requiredString(args, 'command', 2000);
+      const rawTimeout = typeof args.timeoutMs === 'number' && Number.isFinite(args.timeoutMs) ? args.timeoutMs : 120_000;
+      const timeoutMs = Math.max(5_000, Math.min(300_000, Math.floor(rawTimeout)));
+      return { action: 'cmd', output: await runLocalProjectCommand(root, target, command, { signal: ctx.signal, timeoutMs }) };
+    });
+    if (ctx.invokeLocalAgent) {
+      add('local_agents', 'invoke_local_agent', '按目标项目的 AGENTS.md 与专属 Skill 规范唤醒该本地项目 Agent（如 resume）在隔离目录内完成任务并返回结果', {
+        target: { type: 'string', description: '本地项目目录名，例如 resume' },
+        task: { type: 'string', description: '交给该本地项目 Agent 的具体任务说明' },
+        readOnly: { type: 'boolean', description: '是否启用只读模式（仅分析核查不改文件），默认 false' },
+      }, ['target', 'task'], async args => ({
+        output: boundedOutput(await ctx.invokeLocalAgent!({
+          target: requiredString(args, 'target', 120),
+          task: requiredString(args, 'task', 4000),
+          readOnly: args.readOnly === true,
+        })),
+      }));
+    }
+  }
   return tools;
 }
 

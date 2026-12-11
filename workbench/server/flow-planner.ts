@@ -84,18 +84,35 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+function formatAgentsForPlannerPrompt(agents: AgentManifest[]): string[] {
+  const specialized = agents.filter(a => a.id !== 'dev-builtin' && a.id !== 'agent-builder');
+  const fallback = agents.filter(a => a.id === 'dev-builtin');
+  const lines = specialized.map(
+    a =>
+      `- ${a.id}（${a.name} · ${a.category} · ${a.permissionCap.canWriteCode ? '可写代码' : '只读/文档'}）[技能: ${a.skills.slice(0, 6).join(', ') || '通用'}]：${a.summary}`,
+  );
+  for (const fb of fallback) {
+    lines.push(`- ${fb.id}（${fb.name} · 仅在以上细分岗位均不适用时的最后兜底）：${fb.summary}`);
+  }
+  return lines;
+}
+
 export function parseAndValidateFlowPlan(
   rawText: string,
   fallbackTitle: string,
   agents: AgentManifest[],
   budgetLimitUsd: number,
   preferredKind: FlowKind = 'execution',
+  projectHint = '',
 ): FlowPlanResult | null {
   const parsed = extractJsonObject(rawText);
   if (!parsed) return null;
 
   const rawNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
   if (rawNodes.length === 0) return null;
+
+  const rawKind = typeof parsed.kind === 'string' ? parsed.kind.trim() : '';
+  const kind: FlowKind = VALID_FLOW_KINDS.has(rawKind as FlowKind) ? (rawKind as FlowKind) : preferredKind;
 
   const validAgentIds = new Set(agents.map(a => a.id));
   const seenIds = new Set<string>();
@@ -119,16 +136,27 @@ export function parseAndValidateFlowPlan(
     const acceptanceCriteria = Array.isArray(item.acceptanceCriteria)
       ? item.acceptanceCriteria.map(String).filter(Boolean)
       : [`${title} 功能与自动化测试通过`];
-    const requestedAgent = typeof item.assignedAgentId === 'string' ? item.assignedAgentId.trim() : 'dev-builtin';
-    const assignedAgentId = validAgentIds.has(requestedAgent)
-      ? requestedAgent
-      : validAgentIds.has('dev-builtin')
-        ? 'dev-builtin'
-        : (agents[0]?.id ?? 'dev-builtin');
+    const requestedAgent = typeof item.assignedAgentId === 'string' ? item.assignedAgentId.trim() : '';
+    const shouldReassignSpecialist = !requestedAgent || !validAgentIds.has(requestedAgent) || requestedAgent === 'dev-builtin';
+    let assignedAgentId: string;
+    let recSkills: string[] = [];
+    if (shouldReassignSpecialist && agents.length > 0) {
+      const rec = recommendAgentForTask(agents, `${title} ${plainSummary}`, projectHint, kind);
+      assignedAgentId = rec.agent.id;
+      recSkills = rec.matchedSkills;
+    } else if (validAgentIds.has(requestedAgent)) {
+      assignedAgentId = requestedAgent;
+    } else {
+      assignedAgentId = validAgentIds.has('dev-builtin') ? 'dev-builtin' : (agents[0]?.id ?? 'dev-builtin');
+    }
     const agentManifest = agents.find(a => a.id === assignedAgentId);
     const rawReqSkills = Array.isArray(item.requiredSkills) ? item.requiredSkills.map(String).filter(Boolean) : [];
     const requiredSkills =
-      rawReqSkills.length > 0 ? rawReqSkills.slice(0, 6) : (agentManifest?.skills ?? []).slice(0, 3);
+      rawReqSkills.length > 0
+        ? rawReqSkills.slice(0, 6)
+        : recSkills.length > 0
+          ? recSkills.slice(0, 4)
+          : (agentManifest?.skills ?? []).slice(0, 3);
 
     nodes.push({
       id,
@@ -177,9 +205,6 @@ export function parseAndValidateFlowPlan(
       ...(typeof item.label === 'string' && item.label.trim() ? { label: item.label.trim() } : { label: '依赖推进' }),
     });
   }
-
-  const rawKind = typeof parsed.kind === 'string' ? parsed.kind.trim() : '';
-  const kind: FlowKind = VALID_FLOW_KINDS.has(rawKind as FlowKind) ? (rawKind as FlowKind) : preferredKind;
 
   return {
     title: typeof parsed.title === 'string' && parsed.title.trim() ? parsed.title.trim().slice(0, 60) : fallbackTitle,
@@ -348,21 +373,22 @@ export function buildHeuristicFlowPlan(
 
   const engineMatch = cleanPrompt.match(/godot|gdscript|unity|csharp|unreal|ue5|three\.?js|webgl|phaser|pixijs|bevy|ebitengine|love2d|pygame|defold|roblox/iu);
   const projectHint = engineMatch ? engineMatch[0] : (isGame ? 'game' : '');
-  const recA = recommendAgentForTask(agents, branchA, projectHint);
-  const recB = recommendAgentForTask(agents, branchB, projectHint);
-  const recC = branchC ? recommendAgentForTask(agents, branchC, projectHint) : null;
+  const freezeAgent = hasAgent('docs-architect') ? 'docs-architect' : leadAgent;
+  const recA = recommendAgentForTask(agents, branchA, projectHint, isGame ? 'gameplay' : 'backend');
+  const recB = recommendAgentForTask(agents, branchB, projectHint, 'frontend');
+  const recC = branchC ? recommendAgentForTask(agents, branchC, projectHint, 'qa') : null;
 
   const nodes: FlowPlanNode[] = [
     {
       id: 'step-freeze',
       title: '需求拆解与测试基线冻结',
-      plainSummary: `主 Agent 围绕「${cleanPrompt.slice(0, 48)}」锁定验收清单与受保护测试基线`,
+      plainSummary: `主 Agent 围绕「${cleanPrompt.slice(0, 48)}」锁定验收清单、接口契约与受保护测试基线`,
       inputs: ['用户一句话需求'],
-      outputs: ['冻结验收清单'],
+      outputs: ['冻结验收清单', '模块接口契约'],
       acceptanceCriteria: ['验收清单逐条明确', '基线仓库状态干净'],
       budgetLimitUsd,
       timeoutMs: 120_000,
-      assignedAgentId: leadAgent,
+      assignedAgentId: freezeAgent,
       requiredSkills: ['router', 'game-docs'],
     },
     {
@@ -468,13 +494,13 @@ export async function planFlowWithLeadAgent(input: {
     '你是 Jws 工作台的项目主 Agent，负责把用户的白话需求或改图指令自动拆解成可执行的有向无环流程图（DAG JSON）。',
     '输出必须是纯 JSON 对象，不要附加解释，格式严格如下：',
     '{"title":"流程图名称","kind":"execution|blueprint|research|gameplay|frontend|backend|art_audio|qa|release","rationale":"给用户看的一句话拆图说明","nodes":[{"id":"英文短id","title":"步骤标题","plainSummary":"白话说明","inputs":[],"outputs":[],"acceptanceCriteria":["可验证标准"],"assignedAgentId":"岗位id","requiredSkills":["技能id"]}],"edges":[{"id":"e1","from":"起点id","to":"终点id","label":"连线短标签"}]}',
-    '规则：1）节点数 3~6 个，能并行的步骤尽量从前置节点分叉并行，并在末端汇合到只读独立验收节点；2）严禁成环；3）assignedAgentId 必须按技术栈/子系统精准选择在编细分开发岗位，并为节点填上对应的 requiredSkills（1~4 个）。',
+    '规则：1）节点数 3~6 个，能并行的步骤尽量从前置节点分叉并行，并在末端汇合到只读独立验收节点；2）严禁成环；3）必须按真实研发工序拆分给不同专业岗位（如架构/策划定契约、UI视觉设计、前端交互、后端接口、测试安全、独立只读验收），严禁偷懒把多个不同职责节点都塞给 dev-builtin（通用全栈开发工程师），并为每个节点填写 1~4 个 requiredSkills。',
   ].join('\n');
 
   const contextBlock = [
     `项目名称：${project.name}`,
-    '在编细分岗位及自带技能包：',
-    ...agents.map(a => `- ${a.id}（${a.name} · ${a.category}）[技能: ${a.skills.slice(0, 6).join(', ') || '通用'}]：${a.summary}`),
+    '在编细分岗位及自带技能包（优先精准选用细分岗位）：',
+    ...formatAgentsForPlannerPrompt(agents),
     memories.length > 0 ? `生效记忆：${memories.map(m => `${m.title}:${m.content}`).join('；')}` : '',
     existingFlow && existingFlow.nodes.length > 0
       ? `当前 Flow 节点：${existingFlow.nodes.map(n => `${n.id}[${n.title} | ${n.assignedAgentId ?? 'dev-builtin'}]`).join(' -> ')}`
@@ -499,6 +525,7 @@ export async function planFlowWithLeadAgent(input: {
       agents,
       project.budgetLimitUsd,
       preferredKind,
+      detectEngineHint(prompt),
     );
     if (parsed && parsed.nodes.length >= 2) {
       return parsed;
@@ -568,12 +595,15 @@ export function buildHeuristicFlowSuite(
 
   const leadAgentId = pickAgentId(agents, ['project-lead-builtin'], 'dev-builtin');
   const designAgentId = pickAgentId(agents, ['design-systems', 'project-lead-builtin'], leadAgentId);
+  const architectAgentId = pickAgentId(agents, ['docs-architect', 'project-lead-builtin'], leadAgentId);
   const researchAgentId = pickAgentId(agents, ['researcher-builtin'], leadAgentId);
+  const qaSecurityAgentId = pickAgentId(agents, ['qa-test-security', 'qa-readonly'], leadAgentId);
   const qaAgentId = pickAgentId(agents, ['qa-readonly'], leadAgentId);
   const opsAgentId = pickAgentId(agents, ['ops-release', 'dev-backend-arch'], leadAgentId);
 
-  const designRec = recommendAgentForTask(agents, '架构 需求边界 GDD 系统设计 数据流 契约');
-  const qaRec = recommendAgentForTask(agents, '只读验收 测试 回归 性能');
+  const designRec = recommendAgentForTask(agents, '架构 需求边界 GDD 系统设计 数据流 契约', engineHint, 'blueprint');
+  const qaSecurityRec = recommendAgentForTask(agents, '自动化测试 回归用例 安全审计 性能测试', engineHint, 'qa');
+  const qaRec = recommendAgentForTask(agents, '只读验收 独立验收 终验核对', engineHint, 'qa');
 
   const flows: FlowSuitePlanItem[] = [];
 
@@ -600,14 +630,14 @@ export function buildHeuristicFlowSuite(
       {
         id: 'bp-contract',
         title: '跨端数据结构与联调协议约定',
-        plainSummary: '确定各专业子 Flow 共用的数据模型、状态字段与接口格式，变更将触发下游变更审查。',
+        plainSummary: '由架构文档工程师确定各专业子 Flow 共用的数据模型、状态字段与接口格式，变更将触发下游变更审查。',
         inputs: ['冻结验收清单'],
         outputs: ['共享类型与接口契约'],
         acceptanceCriteria: ['上下游模块输入输出字段一一对应'],
         budgetLimitUsd,
         timeoutMs: 120_000,
-        assignedAgentId: leadAgentId,
-        requiredSkills: ['game-docs', 'save-systems'],
+        assignedAgentId: architectAgentId,
+        requiredSkills: ['game-docs', 'diagram-craft'],
       },
     ],
     edges: [{ id: 'e-bp-1', from: 'bp-scope', to: 'bp-contract', label: '固化契约' }],
@@ -719,7 +749,13 @@ export function buildHeuristicFlowSuite(
       .filter(c => /后端|接口|api|数据库|sqlite|存储|权限|登录|鉴权|联机|服务|同步|算法|导出/i.test(c))
       .slice(0, 2);
     const beFocus = beClauses.join('、') || '核心业务服务与持久化存储';
-    const beRec = recommendAgentForTask(agents, `后端 API 数据库 存储 架构 服务 ${beFocus}`.trim(), engineHint || undefined);
+    const beRec = recommendAgentForTask(
+      agents,
+      `后端 API 数据库 存储 架构 服务 ${beFocus}`.trim(),
+      engineHint || undefined,
+      'backend',
+    );
+    const beGuardAgent = agents.find(a => a.id === qaSecurityAgentId) ?? beRec.agent;
 
     flows.push({
       slug: 'backend',
@@ -743,17 +779,17 @@ export function buildHeuristicFlowSuite(
         {
           id: 'be-api',
           title: '业务接口与权限边界校验',
-          plainSummary: '封装对外服务接口、参数校验与错误码契约，保证与前端/客户端联调稳定。',
+          plainSummary: `由「${beGuardAgent.name}」补齐接口鉴权校验、异常边界处理与自动化契约单测。`,
           inputs: ['存储层与领域模型代码'],
           outputs: ['API 路由与契约测试'],
           acceptanceCriteria: ['接口正常/异常分支测试全绿'],
           budgetLimitUsd,
           timeoutMs: 120_000,
-          assignedAgentId: beRec.agent.id,
-          requiredSkills: beRec.matchedSkills,
+          assignedAgentId: beGuardAgent.id,
+          requiredSkills: qaSecurityRec.matchedSkills.length > 0 ? qaSecurityRec.matchedSkills : beRec.matchedSkills,
         },
       ],
-      edges: [{ id: 'e-be-1', from: 'be-model', to: 'be-api', label: '暴露接口' }],
+      edges: [{ id: 'e-be-1', from: 'be-model', to: 'be-api', label: '接口加固' }],
     });
     executionSlugs.push('backend');
   }
@@ -764,10 +800,17 @@ export function buildHeuristicFlowSuite(
       .filter(c => /前端|ui|界面|页面|hud|菜单|看板|工作台|登录|按钮|交互|画布|可视化|商店/i.test(c))
       .slice(0, 2);
     const feFocus = feClauses.join('、') || (isGame ? '游戏 HUD 与菜单交互' : '前端页面与交互工作台');
-    const feRec = recommendAgentForTask(
+    const feDesignRec = recommendAgentForTask(
       agents,
-      `前端 React UI HUD 页面 交互 布局 ${feFocus}`.trim(),
+      `UI设计 信息架构 视觉组件 设计系统 ${feFocus}`.trim(),
       engineHint || undefined,
+      'frontend',
+    );
+    const feWireRec = recommendAgentForTask(
+      agents,
+      `前端 React UI HUD 页面 交互 联调 ${feFocus}`.trim(),
+      engineHint || undefined,
+      'frontend',
     );
     const feUpstream = Array.from(
       new Set([
@@ -780,32 +823,32 @@ export function buildHeuristicFlowSuite(
       slug: 'frontend',
       title: '前端与 UI 交互',
       kind: 'frontend',
-      summary: `聚焦「${feFocus}」，构建界面组件、状态管理与前后端联调反馈。`,
+      summary: `聚焦「${feFocus}」，由 UI 视觉设计与前端交互岗位接力构建界面组件、状态管理与前后端联调。`,
       upstreamSlugs: feUpstream,
       nodes: [
         {
           id: 'fe-ui',
           title: '界面信息架构与视觉组件',
-          plainSummary: `由「${feRec.agent.name}」实现「${feFocus}」的页面骨架、布局与响应式交互。`,
+          plainSummary: `由「${feDesignRec.agent.name}」实现「${feFocus}」的页面骨架、视觉层级与响应式布局。`,
           inputs: ['共享类型与接口契约'],
           outputs: ['UI 组件与样式代码'],
           acceptanceCriteria: ['界面无布局溢出且核心状态可读'],
           budgetLimitUsd,
           timeoutMs: 120_000,
-          assignedAgentId: feRec.agent.id,
-          requiredSkills: feRec.matchedSkills,
+          assignedAgentId: feDesignRec.agent.id,
+          requiredSkills: feDesignRec.matchedSkills,
         },
         {
           id: 'fe-wire',
           title: '数据联调与交互态验收',
-          plainSummary: '接入真实状态流、加载/报错兜底与前端类型校验。',
+          plainSummary: `由「${feWireRec.agent.name}」接入真实状态流、加载/报错兜底与前端类型校验。`,
           inputs: ['UI 组件与样式代码'],
           outputs: ['前后端联调界面与构建产物'],
           acceptanceCriteria: ['前端类型检查与打包通过'],
           budgetLimitUsd,
           timeoutMs: 120_000,
-          assignedAgentId: feRec.agent.id,
-          requiredSkills: feRec.matchedSkills,
+          assignedAgentId: feWireRec.agent.id,
+          requiredSkills: feWireRec.matchedSkills,
         },
       ],
       edges: [{ id: 'e-fe-1', from: 'fe-ui', to: 'fe-wire', label: '接入状态' }],
@@ -874,14 +917,14 @@ export function buildHeuristicFlowSuite(
       {
         id: 'qa-regress',
         title: '跨模块集成分支与全量回归测试',
-        plainSummary: '按拓扑顺序合并上游领域改动，验证受保护测试未被篡改且全量测试通过。',
+        plainSummary: '由自动化测试与安全审计工程师合并上游领域改动，补齐回归用例并验证受保护测试未被篡改。',
         inputs: qaUpstreams.map(s => `${s} Flow 交付物`),
         outputs: ['集成测试报告', '受保护测试校验结果'],
         acceptanceCriteria: ['自动化测试全绿', '受保护测试路径零修改'],
         budgetLimitUsd,
         timeoutMs: 120_000,
-        assignedAgentId: qaAgentId,
-        requiredSkills: qaRec.matchedSkills.length > 0 ? qaRec.matchedSkills : ['performance-optimization'],
+        assignedAgentId: qaSecurityAgentId,
+        requiredSkills: qaSecurityRec.matchedSkills.length > 0 ? qaSecurityRec.matchedSkills : ['performance-optimization'],
       },
       {
         id: 'qa-audit',
@@ -968,13 +1011,13 @@ export async function planFlowSuiteWithLeadAgent(input: {
     '规则：',
     '1) 按需求实际需要拆 3~6 条专业 Flow，例如先 blueprint（架构/契约），中间按需并行拆 gameplay / backend / frontend / art_audio，最后汇合到 qa（必要时再接 release）；不相关的领域不要硬凑；',
     '2) upstreamSlugs 只能引用同一数组里排在前面的 slug，严禁成环；',
-    '3) 每条 Flow 内部 2~4 个节点，assignedAgentId 必须按技术栈精准选用细分在编岗位并填写 requiredSkills。',
+    '3) 每条 Flow 内部 2~4 个节点，必须按真实工序拆给不同细分在编岗位（如架构文档、UI视觉设计、前端交互、后端架构、测试安全、只读验收），严禁偷懒把多个节点都分配给 dev-builtin，并为每节点填写 requiredSkills。',
   ].join('\n');
 
   const contextBlock = [
     `项目名称：${project.name}`,
-    '在编细分岗位及自带技能包：',
-    ...agents.map(a => `- ${a.id}（${a.name} · ${a.category}）[技能: ${a.skills.slice(0, 6).join(', ') || '通用'}]：${a.summary}`),
+    '在编细分岗位及自带技能包（优先精准选用细分岗位）：',
+    ...formatAgentsForPlannerPrompt(agents),
     memories.length > 0 ? `生效记忆：${memories.map(m => `${m.title}:${m.content}`).join('；')}` : '',
     `用户要求：${prompt}`,
   ]

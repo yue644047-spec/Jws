@@ -17,6 +17,7 @@ import type {
   AgentPermissionCap,
   CopiedResourceMeta,
   DirectorProject,
+  FlowKind,
   LoadedSkillExcerpt,
   LocalRepoHealth,
   ResourceAsset,
@@ -930,21 +931,57 @@ function selectRelevantSkills(skills: string[], taskText: string, limit = 4): st
   return picked.length > 0 ? picked : skills.slice(0, Math.min(3, limit));
 }
 
+export type AgentExecutionTrack = 'readonly_design' | 'readonly_qa' | 'code_engineering';
+
+export function resolveAgentExecutionTrack(agent: AgentManifest): AgentExecutionTrack {
+  if (!agent.permissionCap.canWriteCode) {
+    return agent.category === 'qa' ? 'readonly_qa' : 'readonly_design';
+  }
+  return 'code_engineering';
+}
+
+export function describeAgentRoleBoundary(agent: AgentManifest): string {
+  const track = resolveAgentExecutionTrack(agent);
+  if (track === 'readonly_design') {
+    return `【只读规划/设计轨】你属于「${agent.name}」（只读无代码写权限），只产出结构化契约、架构方案、接口字段约定或调研结论，严禁修改仓库源码或伪造代码已落地的结论。`;
+  }
+  if (track === 'readonly_qa') {
+    return `【只读独立验收轨】你属于「${agent.name}」（只读无代码写权限），只基于自动化测试日志与工作区实际改动对照冻结清单逐条核验，明确给出 PASS 或 REWORK，严禁擅改源码或测试。`;
+  }
+
+  const boundaryById: Record<string, string> = {
+    'dev-ui-design': '聚焦信息架构、视觉层级、CSS/设计系统变量与页面布局组件，不擅自改动后端存储或鉴权逻辑。',
+    'dev-frontend-ui': '聚焦前端交互组件、状态管理、API 联调与界面容错体验，不越界重写后端核心业务。',
+    'dev-backend-arch': '聚焦数据模型、SQLite/存储事务、服务端 API 路由与并发安全，不擅自改动无关前端样式。',
+    'qa-test-security': '聚焦补充自动化单测/回归测试、边界容错校验与安全审计加固，不破坏既定业务契约，且严禁篡改或跳过受保护测试。',
+    'dev-gameplay-ai': '聚焦游戏 AI 状态机/行为树、关卡数值、碰撞手感与规则循环，遵守既定引擎与接口契约。',
+    'dev-tech-art-audio': '聚焦着色器 Shader、美术资产整合、粒子特效与音频总线混音，不越界改动核心服务架构。',
+    'dev-desktop-node': '聚焦桌面端壳层、Node 工具链与 CLI 脚本实现，守住本机路径与进程安全边界。',
+    'dev-python-ai': '聚焦 Python 脚本、FastAPI 服务与 AI 工作流封装，保证依赖隔离与输出可验证。',
+    'ops-release': '聚焦构建配置、打包导出、依赖完整性检查与发布清单校验，不引入未约定业务功能。',
+  };
+  const specific =
+    boundaryById[agent.id] ??
+    `严格围绕「${agent.name}」岗位职责在隔离 Worktree 内改动相关源码并补齐自测，严禁篡改受保护测试。`;
+  return `【工程开发轨 · ${agent.name}】${specific}`;
+}
+
 export function recommendAgentForTask(
   agents: AgentManifest[],
   taskText: string,
   projectHint = '',
+  flowKind?: FlowKind,
 ): { agent: AgentManifest; matchedSkills: string[]; reason: string } {
   const findAgent = (id: string): AgentManifest | undefined => agents.find(a => a.id === id);
   const fallbackDev = findAgent('dev-builtin') ?? agents[0]!;
   const combined = `${projectHint}\n${taskText}`;
 
   const rules: Array<{ id: string; pattern: RegExp; reason: string }> = [
-    { id: 'ops-release', pattern: /打包|导出|steam|itch|构建体积|安装包|上架发布/iu, reason: '命中构建打包与发行发布职责' },
-    { id: 'qa-readonly', pattern: /只读验收|独立验收|回归验收|终验核对/iu, reason: '命中独立只读验收审查职责' },
+    { id: 'ops-release', pattern: /打包|导出|steam|itch|构建体积|安装包|上架发布|发布清单|上线门禁/iu, reason: '命中构建打包与发行发布职责' },
+    { id: 'qa-readonly', pattern: /只读验收|独立验收|回归验收|终验核对|终验/iu, reason: '命中独立只读验收审查职责' },
     {
       id: 'qa-test-security',
-      pattern: /压力测试|性能测试|压测|安全审计|漏洞扫描|注入测试|补充单测|自动化测试/iu,
+      pattern: /压力测试|性能测试|压测|安全审计|漏洞扫描|注入测试|补充单测|自动化测试|边界校验|回归用例|单测加固|全量回归/iu,
       reason: '命中自动化测试与安全审计工程职责',
     },
     {
@@ -952,10 +989,10 @@ export function recommendAgentForTask(
       pattern: /全网检索|抓帖|小红书|b站|twitter|reddit|情报搜集|竞品追踪/iu,
       reason: '命中全网情报检索与数据整理职责',
     },
-    { id: 'researcher-builtin', pattern: /调研|选型|方案对比|可行性评估/iu, reason: '命中只读技术调研职责' },
+    { id: 'researcher-builtin', pattern: /调研|选型|方案对比|可行性评估|只读排查/iu, reason: '命中只读技术调研职责' },
     {
       id: 'docs-architect',
-      pattern: /(?:架构图|时序图|规格书|技术文档|需求文档|概要设计|简报总结|提炼要点)(?!.*(?:编写代码|写接口|实现功能))/iu,
+      pattern: /(?:架构图|时序图|规格书|技术文档|需求文档|概要设计|简报总结|提炼要点|接口契约|联调协议|数据结构约定|蓝图契约)(?!.*(?:编写代码|写接口|实现功能))/iu,
       reason: '命中架构制图与技术文档撰写职责',
     },
     {
@@ -965,20 +1002,20 @@ export function recommendAgentForTask(
     },
     {
       id: 'design-systems',
-      pattern: /(?:策划|gdd|关卡设计|数值表|剧情设定)(?!.*(?:开发|编写代码|实现接口|写脚本))/iu,
+      pattern: /(?:策划|gdd|关卡设计|数值表|剧情设定|需求拆解|验收契约冻结)(?!.*(?:开发|编写代码|实现接口|写脚本))/iu,
       reason: '命中策划与关卡数值设计职责',
     },
-    { id: 'dev-tech-art-audio', pattern: /shader|着色器|粒子|特效|美术资源|像素|贴图|音频|音效|bgm|配乐|混音/iu, reason: '命中着色器/美术/音频专项开发' },
-    { id: 'dev-gameplay-ai', pattern: /行为树|寻路|ai敌人|怪物|僵尸|波次|刷怪|肉鸽|roguelike|塔防|fps|卡牌|rpg|程序化生成/iu, reason: '命中游戏 AI 与玩法系统开发' },
+    { id: 'dev-tech-art-audio', pattern: /shader|着色器|粒子|特效|美术资源|像素|贴图|音频|音效|bgm|配乐|混音|视听/iu, reason: '命中着色器/美术/音频专项开发' },
+    { id: 'dev-gameplay-ai', pattern: /行为树|寻路|ai敌人|怪物|僵尸|波次|刷怪|肉鸽|roguelike|塔防|fps|卡牌|rpg|程序化生成|数值调优|手感调优/iu, reason: '命中游戏 AI 与玩法系统开发' },
     {
       id: 'dev-ui-design',
-      pattern: /管理后台|后台界面|网页设计|落地页|视觉重塑|设计系统|ui美化|ui设计|前端重做/iu,
+      pattern: /管理后台|后台界面|网页设计|落地页|视觉重塑|设计系统|ui美化|ui设计|前端重做|信息架构|视觉组件|样式配色|排版/iu,
       reason: '命中 UI 视觉与 Web 前端设计工程职责',
     },
-    { id: 'dev-frontend-ui', pattern: /前端|界面|ui|hud|血条|菜单|弹窗|按钮|交互|对话系统|react|css/iu, reason: '命中前端界面与 HUD 交互开发' },
+    { id: 'dev-frontend-ui', pattern: /前端|界面|ui|hud|血条|菜单|弹窗|按钮|交互|对话系统|react|css|组件|页面|画布|联调/iu, reason: '命中前端界面与 HUD 交互开发' },
     { id: 'dev-python-ai', pattern: /python|fastapi|langchain|大模型|agent工作流|ai脚本|\buv\b|爬虫/iu, reason: '命中 Python 与 AI 工作流开发栈' },
     { id: 'dev-desktop-node', pattern: /electron|桌面端|桌面应用|命令行|\bcli\b|node\.?js|工具链/iu, reason: '命中桌面端与 Node 工具链开发栈' },
-    { id: 'dev-backend-arch', pattern: /后端|接口|api|数据库|sqlite|存档|持久化|联机|同步|服务端|并发/iu, reason: '命中后端接口与存储性能开发' },
+    { id: 'dev-backend-arch', pattern: /后端|接口|api|数据库|sqlite|存档|持久化|联机|同步|服务端|并发|数据模型|权限|鉴权|状态流转/iu, reason: '命中后端接口与存储性能开发' },
     { id: 'dev-web-3d', pattern: /three\.?js|webgl|webgpu|gltf|glb|3d场景|三维/iu, reason: '命中 Web 3D 图形开发栈' },
     { id: 'dev-web-2d', pattern: /phaser|pixijs|pixi\.js|html5\s*2d|canvas游戏/iu, reason: '命中 Web 2D 游戏开发栈' },
     { id: 'dev-godot', pattern: /godot|gdscript|\.tscn/iu, reason: '命中 Godot 引擎开发栈' },
@@ -1014,6 +1051,30 @@ export function recommendAgentForTask(
         chosen = findAgent(rule.id);
         if (chosen) {
           reason = rule.reason;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!chosen && flowKind) {
+    const kindFallbackMap: Partial<Record<FlowKind, { ids: string[]; reason: string }>> = {
+      blueprint: { ids: ['docs-architect', 'design-systems'], reason: '按蓝图契约 Flow 匹配架构/设计岗位' },
+      research: { ids: ['researcher-builtin', 'research-intel'], reason: '按调研 Flow 匹配只读调研岗位' },
+      frontend: { ids: ['dev-frontend-ui', 'dev-ui-design'], reason: '按前端 Flow 匹配前端交互岗位' },
+      backend: { ids: ['dev-backend-arch', 'dev-desktop-node'], reason: '按后端 Flow 匹配后端架构岗位' },
+      gameplay: { ids: ['dev-gameplay-ai', 'dev-godot', 'dev-unity', 'dev-web-2d'], reason: '按玩法 Flow 匹配玩法系统岗位' },
+      art_audio: { ids: ['dev-tech-art-audio', 'dev-ui-design'], reason: '按视听 Flow 匹配美术与音频岗位' },
+      qa: { ids: ['qa-readonly', 'qa-test-security'], reason: '按质量验收 Flow 匹配 QA 岗位' },
+      release: { ids: ['ops-release', 'dev-backend-arch'], reason: '按发布 Flow 匹配打包发布岗位' },
+    };
+    const fallbackRule = kindFallbackMap[flowKind];
+    if (fallbackRule) {
+      for (const candidateId of fallbackRule.ids) {
+        const hit = findAgent(candidateId);
+        if (hit) {
+          chosen = hit;
+          reason = fallbackRule.reason;
           break;
         }
       }

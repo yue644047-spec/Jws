@@ -390,3 +390,156 @@ test('Lead agent auto-planning assigns general non-game specialized agents acros
   assert.ok(assignedIds.includes('dev-ui-design'));
   assert.ok(assignedIds.includes('qa-test-security'));
 });
+
+test('parseAndValidateFlowPlan and buildHeuristicFlowSuite prevent lazy dev-builtin fallback and split specialist roles', async t => {
+  const f = createFixture(t);
+  await initGitRepo(f.repoDir);
+  const director = f.createService();
+  const fullAgents = director.db.listAgentManifests();
+
+  // 即使 LLM 偷懒把所有节点都填成 dev-builtin，解析器也会按节点语义重分配给细分岗位
+  const lazyLlmRaw = JSON.stringify({
+    title: '全栈偷懒纠偏测试',
+    kind: 'execution',
+    nodes: [
+      { id: 'n1', title: '输出架构图与接口契约', plainSummary: '冻结前后端数据结构约定', assignedAgentId: 'dev-builtin' },
+      { id: 'n2', title: '后端 SQLite 持久化接口', plainSummary: '实现服务端存储与并发锁', assignedAgentId: 'dev-builtin' },
+      { id: 'n3', title: '前端看板页面与组件交互', plainSummary: '实现 React 响应式看板', assignedAgentId: 'dev-builtin' },
+      { id: 'n4', title: '独立只读验收核对', plainSummary: '只读终验全部改动', assignedAgentId: 'dev-builtin' },
+    ],
+    edges: [
+      { from: 'n1', to: 'n2' },
+      { from: 'n1', to: 'n3' },
+      { from: 'n2', to: 'n4' },
+      { from: 'n3', to: 'n4' },
+    ],
+  });
+  const parsed = parseAndValidateFlowPlan(lazyLlmRaw, 'fallback', fullAgents, 2.0);
+  assert.ok(parsed);
+  assert.equal(parsed.nodes[0]!.assignedAgentId, 'docs-architect');
+  assert.equal(parsed.nodes[1]!.assignedAgentId, 'dev-backend-arch');
+  assert.equal(parsed.nodes[2]!.assignedAgentId, 'dev-frontend-ui');
+  assert.equal(parsed.nodes[3]!.assignedAgentId, 'qa-readonly');
+  assert.equal(parsed.nodes.some(n => n.assignedAgentId === 'dev-builtin'), false);
+
+  // 多 Flow 拆分内部也要多角色接力（而非单条 Flow 全塞同一人）
+  const suite = buildHeuristicFlowSuite('做一个带后端 API 数据库和前端工作台界面的项目管理平台', fullAgents, 3.0);
+  const bpFlow = suite.flows.find(fl => fl.slug === 'blueprint')!;
+  const beFlow = suite.flows.find(fl => fl.slug === 'backend')!;
+  const feFlow = suite.flows.find(fl => fl.slug === 'frontend')!;
+  const qaFlow = suite.flows.find(fl => fl.slug === 'qa')!;
+
+  assert.notEqual(bpFlow.nodes[0]!.assignedAgentId, bpFlow.nodes[1]!.assignedAgentId);
+  assert.notEqual(beFlow.nodes[0]!.assignedAgentId, beFlow.nodes[1]!.assignedAgentId);
+  assert.notEqual(feFlow.nodes[0]!.assignedAgentId, feFlow.nodes[1]!.assignedAgentId);
+  assert.notEqual(qaFlow.nodes[0]!.assignedAgentId, qaFlow.nodes[1]!.assignedAgentId);
+  assert.equal(feFlow.nodes[0]!.assignedAgentId, 'dev-ui-design');
+  assert.equal(feFlow.nodes[1]!.assignedAgentId, 'dev-frontend-ui');
+  assert.equal(qaFlow.nodes[0]!.assignedAgentId, 'qa-test-security');
+  assert.equal(qaFlow.nodes[1]!.assignedAgentId, 'qa-readonly');
+});
+
+test('DirectorService executes multi-agent DAG across readonly_design -> code_engineering -> readonly_qa tracks with handoff', async t => {
+  const f = createFixture(t);
+  await initGitRepo(f.repoDir);
+
+  const developCalls: Array<{ nodeId: string; agentId: string; track?: string; upstreamContext?: string }> = [];
+  const reviewCalls: Array<{ nodeId: string; agentId: string; track?: string; upstreamContext?: string }> = [];
+
+  const director = new DirectorService(f.config, dummyRunners, {
+    async develop(req) {
+      developCalls.push({
+        nodeId: req.node.id,
+        agentId: req.assignedAgent?.id ?? req.attempt.agentId,
+        track: req.executionTrack,
+        upstreamContext: req.upstreamContext,
+      });
+      if (req.executionTrack === 'readonly_design') {
+        return { summary: 'CONTRACT_V1: 导出字段为 status 和 version', costUsd: 0.01 };
+      }
+      writeFileSync(join(req.worktreePath, 'src.mjs'), 'export const v = 2;\nexport const status = "ok";\n', 'utf8');
+      return { summary: 'BACKEND_DONE: 已实现 CONTRACT_V1', costUsd: 0.02 };
+    },
+    async review(req) {
+      reviewCalls.push({
+        nodeId: req.node.id,
+        agentId: req.assignedAgent?.id ?? req.attempt.agentId,
+        track: req.executionTrack,
+        upstreamContext: req.upstreamContext,
+      });
+      return { verdict: 'PASS', summary: '验收通过', costUsd: 0.01 };
+    },
+  });
+  try {
+    const detail = director.createProject({ name: 'MultiTrackProj', cwd: f.repoDir, testCommand: 'node --test app.test.mjs' });
+    const pid = detail.project.id;
+
+    const customFlowDetail = director.createProjectFlow(pid, {
+      title: '三轨协同流水线',
+      kind: 'execution',
+      nodes: [
+        {
+          id: 'n-arch',
+          title: '架构契约设计',
+          plainSummary: '只读产出接口契约',
+          inputs: ['需求'],
+          outputs: ['契约文档'],
+          acceptanceCriteria: ['字段定义完整'],
+          budgetLimitUsd: 1,
+          timeoutMs: 60_000,
+          assignedAgentId: 'docs-architect',
+        },
+        {
+          id: 'n-be',
+          title: '后端实现',
+          plainSummary: '按契约实现代码',
+          inputs: ['契约文档'],
+          outputs: ['代码改动'],
+          acceptanceCriteria: ['测试通过'],
+          budgetLimitUsd: 1,
+          timeoutMs: 60_000,
+          assignedAgentId: 'dev-backend-arch',
+        },
+        {
+          id: 'n-qa',
+          title: '只读终验',
+          plainSummary: '不改代码只做最终验证',
+          inputs: ['代码改动'],
+          outputs: ['终验报告'],
+          acceptanceCriteria: ['PASS'],
+          budgetLimitUsd: 1,
+          timeoutMs: 60_000,
+          assignedAgentId: 'qa-readonly',
+        },
+      ],
+      edges: [
+        { id: 'e1', from: 'n-arch', to: 'n-be', label: '移交契约' },
+        { id: 'e2', from: 'n-be', to: 'n-qa', label: '提交终验' },
+      ],
+    });
+
+    const targetFlow = customFlowDetail.flows.find(fl => fl.title === '三轨协同流水线')!;
+    const started = await director.freezeAndStartRun(pid, { flowId: targetFlow.id, prompt: '按三轨分工完成交付' });
+    await director.waitForRunIdle(started.latestRun!.id);
+
+    const after = director.getProjectDetail(pid);
+    assert.equal(after.latestRun?.status, 'awaiting_user');
+
+    // 1) docs-architect 走 readonly_design 轨，dev-backend-arch 走 code_engineering 轨并收到上游契约
+    assert.equal(developCalls.length, 2);
+    assert.equal(developCalls[0]!.nodeId, 'n-arch');
+    assert.equal(developCalls[0]!.track, 'readonly_design');
+    assert.equal(developCalls[1]!.nodeId, 'n-be');
+    assert.equal(developCalls[1]!.track, 'code_engineering');
+    assert.match(developCalls[1]!.upstreamContext ?? '', /CONTRACT_V1/);
+
+    // 2) qa-readonly 走 readonly_qa 轨，绝不调用 develop，只走 review 且收到后端交付摘要
+    assert.equal(developCalls.some(c => c.nodeId === 'n-qa'), false);
+    const qaReview = reviewCalls.find(c => c.nodeId === 'n-qa');
+    assert.ok(qaReview);
+    assert.equal(qaReview.track, 'readonly_qa');
+    assert.match(qaReview.upstreamContext ?? '', /BACKEND_DONE/);
+  } finally {
+    await director.dispose();
+  }
+});

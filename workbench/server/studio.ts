@@ -8,6 +8,13 @@ import type { DeepSeekRunRequest, DeepSeekRunOutput, PipelineRunners } from './r
 import { AgentPluginFactory } from './agent-plugins.ts';
 import { DshPluginRuntime } from './dsh-plugins.ts';
 import { AgentInteractionService } from './agent-interaction.ts';
+import { createIsolatedProjectToolRegistry } from './local-agents-mcp.ts';
+import {
+  buildLocalAgentSystemPrompt,
+  discoverLocalProjectAgents,
+  inspectLocalProjectAgent,
+  matchLocalProjectAgentIntents,
+} from './local-project-agents.ts';
 import { TrafficBudgetError, TrafficGuard, type TrafficBudgetConfig, type TrafficSummary } from './traffic.ts';
 import { DomainRegistry, type CommandRoutingPlan, type DomainPackSpec } from './domains/index.ts';
 import { DomainOrchestrator, type OrchestratedRun } from './orchestrator.ts';
@@ -555,6 +562,31 @@ export class StudioService {
       toolRegistry: this.plugins.registry({
         cwd: request.cwd, signal: request.signal,
         projectId: thread?.projectId ?? request.projectId, domainId: request.domainId,
+        invokeLocalAgent: async ({ target, task, readOnly }) => {
+          const detail = inspectLocalProjectAgent(this.config.projectsRoot, target);
+          const systemPrompt = buildLocalAgentSystemPrompt(detail, readOnly === true);
+          const isolatedRegistry = createIsolatedProjectToolRegistry(
+            detail.cwd,
+            this.config.projectsRoot,
+            readOnly === true,
+            request.signal,
+          );
+          const out = await this.runners.runDeepSeek({
+            cwd: detail.cwd,
+            prompt: task,
+            systemPrompt,
+            model: request.model,
+            signal: request.signal,
+            toolRegistry: isolatedRegistry,
+            maxSteps: 18,
+          });
+          return [
+            `【已唤醒本地项目 Agent：${detail.id} (${detail.cwd})】`,
+            `模式：${readOnly === true ? '只读核查' : '受控执行'}`,
+            '',
+            out.finalResponse.trim() || '（子 Agent 执行完成，无文本回复）',
+          ].join('\n');
+        },
         ...(thread ? {
           askUser: (input: Record<string, unknown>) => this.interactions.ask(thread, input, request.signal),
           updatePlan: (input: Record<string, unknown>) => this.interactions.updatePlan(thread, input),
@@ -1232,9 +1264,13 @@ export class StudioService {
       thread.lastRoundSnapshot = captureRoundSnapshot(thread);
     }
     thread.lastError = null;
-    // 上一轮被打断时留下的中断标记必须在开新一轮前清掉：恢复走 resumeThread 会清掉，
-    // 但直接发消息不会，残留的 cancelled 会被拼进提示词，让模型误判上一轮中断原因。
+    // 上一轮被打断时留下的中断标记、执行计划与旧问答必须在开新一轮前清掉：
+    // 否则几轮前任务留下的 agentPlan 会永远贴在最新对话最底部，造成跨任务串台的错觉。
     thread.interruptKind = null;
+    thread.agentPlan = undefined;
+    if (thread.question && thread.question.status !== 'pending') {
+      thread.question = undefined;
+    }
     thread.status = 'running';
     thread.updatedAt = Date.now();
     if (thread.projectId && this.projects.has(thread.projectId)) {
@@ -1667,7 +1703,14 @@ export class StudioService {
     refs: ReferencedHubItem[] | undefined,
     controller: AbortController,
   ): Promise<void> {
-    const assistantMsg: ThreadMessage = {
+    const isPlaceholderText = (value: string): boolean =>
+      !value.trim() ||
+      value === '正在首先总结母对话内容并检索工作区…' ||
+      value === '正在思考并检索工作区…' ||
+      value === '已完成母对话内容总结，正在结合工作区继续分析…' ||
+      value === '已收到回答，正在继续执行…';
+
+    let assistantMsg: ThreadMessage = {
       id: randomUUID(),
       role: 'assistant',
       kind: 'text',
@@ -1681,6 +1724,35 @@ export class StudioService {
     this.emitThread(thread);
 
     let streamed = '';
+    const ensureTrailingAssistantMsg = (nextPlaceholder = '已收到回答，正在继续执行…'): ThreadMessage => {
+      if (thread.messages.at(-1)?.id === assistantMsg.id) {
+        return assistantMsg;
+      }
+      // 中途触发了交互问答（thread.messages 末尾已追加提问与用户回答）：
+      // 先收口旧的助手占位消息，再在用户回答之后新建一条助手消息，避免最终回复穿越回问答前面。
+      const hadTools = (assistantMsg.toolEvents?.length ?? 0) > 0;
+      if (!hadTools && isPlaceholderText(assistantMsg.text)) {
+        const idx = thread.messages.findIndex(m => m.id === assistantMsg.id);
+        if (idx >= 0) thread.messages.splice(idx, 1);
+      } else if (isPlaceholderText(assistantMsg.text)) {
+        assistantMsg.text = '已完成前期检查并发起交互问答。';
+      }
+      assistantMsg = {
+        id: randomUUID(),
+        role: 'assistant',
+        kind: 'text',
+        actor: 'DeepSeek',
+        title: 'DeepSeek',
+        text: nextPlaceholder,
+        createdAt: Date.now(),
+        toolEvents: [],
+      };
+      streamed = '';
+      thread.messages.push(assistantMsg);
+      this.emitThread(thread);
+      return assistantMsg;
+    };
+
     try {
       const parentContext = await this.prepareInheritedParentContext(thread, controller, statusText => {
         assistantMsg.text = statusText;
@@ -1691,8 +1763,32 @@ export class StudioService {
         this.monitor.emit('thread', thread);
       }
 
+      const localIntents = matchLocalProjectAgentIntents(this.config.projectsRoot, text, thread.cwd, 3);
+      const localAgentsCatalog = discoverLocalProjectAgents(this.config.projectsRoot).filter(
+        a => resolve(a.cwd).toLowerCase() !== resolve(thread.cwd).toLowerCase(),
+      );
+      const localRoutingBlock = localIntents.length === 1
+        ? [
+            '\n【意图识别 · 已自动匹配本地专职项目 Agent】',
+            `检测到用户意图（命中关键词：${localIntents[0]!.matchedKeywords.join('、')}）直接对应本地已有专职项目「${localIntents[0]!.agent.id}」（目录：${localIntents[0]!.agent.cwd}；定位：${localIntents[0]!.agent.summary}）。`,
+            `请勿在当前目录从零编造或绕过该项目，请优先调用工具 invoke_local_agent(target="${localIntents[0]!.agent.id}", task=...) 唤醒该本地项目 Agent 按其 AGENTS.md 与专属技能执行，并基于真实执行结果向用户汇报。`,
+          ].join('\n')
+        : localIntents.length > 1
+          ? [
+              '\n【意图识别 · 匹配到多个相关本地项目 Agent】',
+              ...localIntents.map(
+                (item, idx) =>
+                  `${String(idx + 1)}. ${item.agent.id}（${item.agent.hasAgentsDoc ? '含 AGENTS.md 专职规范' : '本地项目'} · 命中：${item.matchedKeywords.join('、')}）：${item.agent.summary}`,
+              ),
+              `优先唤醒排在首位且带 AGENTS.md 规范的「${localIntents[0]!.agent.id}」（invoke_local_agent(target="${localIntents[0]!.agent.id}", task=...)）；若任务边界不明确，先用 ask_user 请用户确认使用哪一个本地项目。`,
+            ].join('\n')
+          : localAgentsCatalog.length > 0
+            ? `\n【可按需唤醒的本地专职项目 Agent】${localAgentsCatalog.slice(0, 10).map(a => `${a.id}（${a.summary.slice(0, 28)}）`).join('；')}。若用户需求属于以上项目范畴，可调用 invoke_local_agent 唤醒对应项目处理。`
+            : '';
+
       const prompt = [
         `你处于 Jws Studio 大任务「${thread.projectName}」（工作目录：${thread.cwd}）中的对话会话「${thread.title}」。请自然清晰地与用户交流；如果涉及仓库文件、文档、代码改动或产品演示页面，请基于真实读取的工具结果作答，简体中文回复。`,
+        localRoutingBlock,
         parentContext,
         refs?.length ? `\n【引用资料】\n${refs.map(r => `- ${r.title}: ${r.summary}`).join('\n')}` : '',
         StudioService.docPromptBlock(doc, '附带需求文档'),
@@ -1709,18 +1805,29 @@ export class StudioService {
         signal: controller.signal,
         onEvent: ev => {
           if (ev.kind === 'delta') {
+            const target = ensureTrailingAssistantMsg();
             streamed += ev.text;
-            assistantMsg.text = streamed;
+            target.text = streamed;
             this.monitor.emit('thread', thread);
           } else if (ev.kind === 'tool_start' || ev.kind === 'tool_done') {
-            this.applyToolEvent(thread, assistantMsg.toolEvents!, ev);
-          } else if (ev.kind === 'status' && !streamed) {
-            assistantMsg.text = ev.text;
-            this.monitor.emit('thread', thread);
+            if (ev.kind === 'tool_done' && ev.name === 'ask_user') {
+              // ask_user 的结束事件归属提问前的那条助手记录，不提前开空壳回复。
+              this.applyToolEvent(thread, assistantMsg.toolEvents!, ev);
+            } else {
+              const target = ensureTrailingAssistantMsg();
+              this.applyToolEvent(thread, target.toolEvents!, ev);
+            }
+          } else if (ev.kind === 'status') {
+            const target = ensureTrailingAssistantMsg(ev.text);
+            if (!streamed) {
+              target.text = ev.text;
+              this.monitor.emit('thread', thread);
+            }
           }
         },
       });
-      assistantMsg.text = out.finalResponse.trim() || streamed || '（已完成执行，无文本输出）';
+      const finalTarget = ensureTrailingAssistantMsg();
+      finalTarget.text = out.finalResponse.trim() || streamed || '（已完成执行，无文本输出）';
       if (out.truncated) {
         thread.status = 'waiting_human';
         thread.interruptKind = 'dev_truncated';
@@ -1735,8 +1842,9 @@ export class StudioService {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'DeepSeek 执行失败';
-      assistantMsg.kind = 'error';
-      assistantMsg.text = message;
+      const errTarget = ensureTrailingAssistantMsg(message);
+      errTarget.kind = 'error';
+      errTarget.text = message;
       thread.status = controller.signal.aborted ? 'cancelled' : 'failed';
       thread.lastError = message;
     } finally {

@@ -135,7 +135,7 @@ test('plugin factory HTTP routes create, toggle and delete generated plugins', a
   const body = { id: 'http_docs', name: '项目文档', description: '检索文档', template: 'workspace_search', pattern: '**/*.md' };
   const send = (url: string, method: string, value?: unknown) => fetch(url, { method, headers: { 'content-type': 'application/json' }, ...(value ? { body: JSON.stringify(value) } : {}) });
   const initial = await fetch(endpoint); assert.equal(initial.status, 200);
-  assert.equal((await initial.json() as { plugins: unknown[] }).plugins.length, 11);
+  assert.equal((await initial.json() as { plugins: unknown[] }).plugins.length, 12);
   assert.equal((await send(endpoint, 'POST', body)).status, 201);
   assert.equal((await send(endpoint, 'POST', body)).status, 409);
   assert.equal((await send(endpoint + '/http_docs', 'PATCH', { enabled: 'false' })).status, 400);
@@ -251,10 +251,19 @@ test('interactive question pauses API calls, accepts an explicit answer once and
   assert.ok(h.payloads[1]?.messages.some(message => message.role === 'tool' && message.content?.includes('保留原始文件')));
   const askedIndex = thread.messages.findIndex(message => message.kind === 'question' && message.text.includes('要处理哪个范围'));
   const answeredIndex = thread.messages.findIndex(message => message.role === 'user' && message.text.includes('保留原始文件'));
+  const finalReplyIndex = thread.messages.findIndex(message => message.role === 'assistant' && message.kind === 'text' && message.text.includes('已按回答继续完成'));
   assert.ok(askedIndex >= 0, '提问应作为独立消息落地');
   assert.equal(thread.messages[askedIndex]?.id, thread.question?.id);
   assert.equal(thread.messages[askedIndex]?.title, '交互问答');
   assert.ok(answeredIndex > askedIndex, '回答消息必须排在提问消息之后');
+  assert.ok(finalReplyIndex > answeredIndex, '收到回答后的最终助手回复必须排在用户回答消息之后，不能倒写进问答前的旧气泡');
+  assert.equal(thread.messages.some(message => message.text.includes('正在思考并检索工作区')), false, '问答前的占位文案应已收口清理');
+
+  // 开启下一轮新任务时，上一轮残留的 agentPlan 必须清空，不能继续钉在新对话底部。
+  h.studio.sendMessage(thread.id, { text: '开启一个全新无关的问题' });
+  assert.equal(thread.agentPlan, undefined, '新一轮对话必须清空上一轮的执行计划');
+  await until(() => thread.status !== 'running');
+  assert.equal(thread.agentPlan, undefined);
 });
 
 test('cancelling a pending question stops the agent and rejects stale answers', async t => {
